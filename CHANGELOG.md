@@ -1,3 +1,12 @@
+## [3.12.0-dev.7](https://github.com/Jermic/piko/releases/tag/v3.12.0-dev.7) (2026-11-27)
+
+- Adds the exact NewX target `12.48.0-alpha.01` (version code `312480201`) as experimental.
+- Adapts drawer and navigation customization, post author actions, the post-detail reply bar, timeline position restoration, default reply sorting, and translation. Also fixes the post menu and profile tab compatibility issues.
+- The reply bar change applies to post details. Full-screen media retains the app's behavior, and the navigation editor offers History where X exposes no separate Bookmarks drawer item.
+- Enable **Pre-release patches** and **Experimental app versions** for the `Jermic/piko` source in Morphe.
+
+Source adaptation: [`0420bb0`](https://github.com/Jermic/piko/commit/0420bb0c655a9e18ca232aba93eec2ff885cf73f).
+
 ## [3.12.0-dev.6](https://github.com/crimera/piko/compare/v3.12.0-dev.5...v3.12.0-dev.6) (2026-11-23)
 
 ### 🐛 Bug Fixes

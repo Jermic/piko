@@ -22,7 +22,7 @@ Starting with patches v3.0.0, Piko patches use [Morphe](https://morphe.software)
 
 Tap the button to add Piko as a patch source in Morphe Manager:
 
-<a href="https://morphe.software/add-source?github=crimera/piko">
+<a href="https://morphe.software/add-source?github=Jermic%2Fpiko&amp;name=Piko%20%28Jermic%29">
   <img src="docs/images/add-to-morphe.svg" alt="Add to Morphe" height="48">
 </a>
 
@@ -71,15 +71,15 @@ To patch with Twitter/X version 11.88 to 12.4, you must include patches from ano
 ## ⚙️ Patch Details
 
 <!-- PATCHES_START -->
-> **[v3.12.0-dev.6](https://github.com/crimera/piko/releases/tag/v3.12.0-dev.6)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;197 patches total
+> **[v3.12.0-dev.7](https://github.com/Jermic/piko/releases/tag/v3.12.0-dev.7)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;197 patches total
 <details>
 <summary>📦 NewX&nbsp;&nbsp;•&nbsp;&nbsp;52 patches</summary>
 <br>
 
 **🎯 Supported versions:**
 
-| 12.41.0-prod.01 | 12.43.0-prod.01 |
-| :---: | :---: |
+| 12.41.0-prod.01 | 12.43.0-prod.01 | 12.44.0-prod.01 | 12.45.1-prod.01 | 🧪&nbsp;12.48.0-alpha.01 |
+| :---: | :---: | :---: | :---: | :---: |
 
 | 💊&nbsp;Patch | 📜&nbsp;Description | ⚙️&nbsp;Options |
 |----------|----------------|-----------|
