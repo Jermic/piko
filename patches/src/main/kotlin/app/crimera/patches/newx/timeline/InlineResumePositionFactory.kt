@@ -39,6 +39,7 @@ internal data class InlineResumePositionFactory(
     val nativeFactoryStartIndex: Int,
     val nativeResultIndex: Int,
     val nativeResultRegister: Int,
+    val rowsField: FieldReference,
 )
 
 /** Copy only a closed, exception-free factory region; retain the APK's selection algorithm. */
@@ -102,7 +103,22 @@ internal fun resolveInlineResumePositionFactory(
         },
     )
     val itemsRegister = fieldInput { it.toString() == itemsField.toString() }
-    val rowsRegister = fieldInput { it.type == "Ljava/util/ArrayList;" }
+    val rowsFields = (0 until start).mapNotNull { index ->
+        val instruction = code[index]
+        val field = instruction.getReference<FieldReference>() ?: return@mapNotNull null
+        val read = instruction as? TwoRegisterInstruction ?: return@mapNotNull null
+        if (instruction.opcode != Opcode.IGET_OBJECT || field.toString() == itemsField.toString() ||
+            field.type !in setOf("Ljava/util/ArrayList;", "Ljava/util/List;")
+        ) return@mapNotNull null
+        inputs.filter { register ->
+            code.valueReachesRegister(index, read.registerA, start, register)
+        }.map { it to field }
+    }.flatten().distinct()
+    val (rowsRegister, rowsField) = requireExactlyOne(
+        "NewX inline resume-position visible-rows event field",
+        rowsFields.filter { (_, field) -> field.type == parameterTypes[1] }.ifEmpty { rowsFields },
+    )
+    val factoryParameters = parameterTypes.toMutableList().apply { this[1] = rowsField.type }
     if (fieldInput { it.type == parameterTypes[2] } != holderRegister) {
         throw PatchException("NewX inline resume-position holder no longer reaches the factory")
     }
@@ -148,14 +164,14 @@ internal fun resolveInlineResumePositionFactory(
     val method = MutableMethod(
         ImmutableMethod(
             source.definingClass, "piko\$newxResumePosition",
-            parameterTypes.map { ImmutableMethodParameter(it, emptySet(), null) }, resumeType,
+            factoryParameters.map { ImmutableMethodParameter(it, emptySet(), null) }, resumeType,
             AccessFlags.PUBLIC.value or AccessFlags.STATIC.value or AccessFlags.SYNTHETIC.value,
             emptySet(), emptySet(),
             ImmutableMethodImplementation(localCount + 4, body, emptyList(), emptyList()),
         ),
     )
     method.insertHook(0, relocateBranchTargets = false) {
-        arguments.forEachIndexed { index, register -> move(register, method.p0Register + index, parameterTypes[index]) }
+        arguments.forEachIndexed { index, register -> move(register, method.p0Register + index, factoryParameters[index]) }
         requiredConstantSeeds.forEach { (register, value) -> constInt(register, value) }
     }
     return InlineResumePositionFactory(
@@ -164,6 +180,7 @@ internal fun resolveInlineResumePositionFactory(
         start,
         end,
         resultMove.registerA,
+        rowsField,
     )
 }
 

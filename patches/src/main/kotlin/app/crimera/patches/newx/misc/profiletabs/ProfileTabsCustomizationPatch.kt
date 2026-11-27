@@ -63,9 +63,11 @@ private const val PROFILE_TAB_REGISTER_DESCRIPTOR =
 private val PROFILE_TAB_STABLE_STRINGS =
     listOf(
         "x_lite_profile_combined_posts_highlights_enabled",
-        "x_lite_profile_photos_videos_tabs_enabled",
         "x_lite_profile_all_posts_tab_enabled",
     )
+
+private val PROFILE_TAB_VARIANT_STRINGS =
+    listOf("x_lite_profile_photos_videos_tabs_enabled", "x_lite_profile_reposts_tab_enabled")
 
 /** Constant names the enum must declare before its title literals are trusted. */
 private val REQUIRED_PROFILE_TAB_IDS = listOf("Posts", "Replies")
@@ -241,7 +243,8 @@ private fun resolveProfileTabListTarget(): ProfileTabListTarget {
         candidateClasses.flatMap { classDef ->
             classDef.methods.filter { method ->
                 method.implementation != null &&
-                    PROFILE_TAB_STABLE_STRINGS.all { literal -> methodContainsString(method, literal) }
+                    PROFILE_TAB_STABLE_STRINGS.all { literal -> methodContainsString(method, literal) } &&
+                    PROFILE_TAB_VARIANT_STRINGS.any { literal -> methodContainsString(method, literal) }
             }
         }
     val method = requireExactlyOne("NewX profile tab page builder", candidateMethods)

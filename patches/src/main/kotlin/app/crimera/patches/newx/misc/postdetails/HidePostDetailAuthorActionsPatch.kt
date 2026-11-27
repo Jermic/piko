@@ -34,6 +34,8 @@ import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 
 private const val POST_ITEM_SCOPE = "Lcom/x/urt/items/post/"
 private const val FRIENDSHIP_SCOPE = "Lcom/x/subsystem/friendship/"
@@ -218,7 +220,29 @@ private fun MethodReference.rendersFollowResource(resourceId: Int): Boolean {
             if (helper.containsResourceLiteral(resourceId)) add(helper)
         }
     }
-    return requireAtMostOne("NewX Follow label helper for $this", labelHelpers) != null
+    return requireAtMostOne("NewX Follow label helper for $this", labelHelpers) != null ||
+        renderer.rendersFollowContentAnimation(remainingDelegates = 2)
+}
+
+/** Newer renderers delegate to a friendship lambda that owns the Follow content animation. */
+private fun Method.rendersFollowContentAnimation(remainingDelegates: Int): Boolean {
+    if (implementation?.instructions?.any { instruction ->
+            if (instruction.opcode != Opcode.NEW_INSTANCE) return@any false
+            val type = instruction.getReference<TypeReference>()?.type ?: return@any false
+            if (!type.startsWith(FRIENDSHIP_SCOPE)) return@any false
+            classDefByOrNull(type)?.methods?.any { method ->
+                method.name == "invoke" && method.implementation?.instructions?.any {
+                    it.getReference<StringReference>()?.string == "FollowButtonContent"
+                } == true
+            } == true
+        } == true
+    ) return true
+
+    if (remainingDelegates == 0) return false
+    return outgoingMethodReferences().any { callee ->
+        callee.isFollowActionComposable() &&
+            methodByOrNull(callee)?.rendersFollowContentAnimation(remainingDelegates - 1) == true
+    }
 }
 
 private fun methodByOrNull(reference: MethodReference): Method? {

@@ -1346,6 +1346,17 @@ class NewXResolverLinterTest {
     }
 
     @Test
+    fun `post options feedback lookup skips methods without an implementation`() {
+        val method = ImmutableMethod(
+            "Lfixture/Renderer;", "render", emptyList(), "V",
+            AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value, emptySet(), emptySet(), null,
+        )
+        val field = ImmutableFieldReference("Lfixture/State;", "feedback", "Ljava/util/Map;")
+
+        assertTrue(postOptionsFeedbackLookups(method, field) { it == "Ljava/util/Map;" }.isEmpty())
+    }
+
+    @Test
     fun `post options feedback lookup accepts virtual concrete maps without confusing receiver or result`() {
         listOf("Ljava/util/Map;", "Ljava/util/LinkedHashMap;").forEach { mapType ->
             val field = ImmutableFieldReference("Lfixture/State;", "feedback", mapType)

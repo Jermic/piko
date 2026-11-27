@@ -26,6 +26,7 @@ import app.crimera.bytecode.insertHook
 import app.crimera.bytecode.methodReference
 import app.crimera.patches.common.requireAtMostOne
 import app.crimera.patches.common.requireExactlyOne
+import app.crimera.patches.common.resolveIntegerLiteralOnCurrentPath
 import app.crimera.patches.common.scopedMatchAllOrNull
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
@@ -44,6 +45,7 @@ import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -195,6 +197,55 @@ private object NewXComposeReplySortingFingerprint : Fingerprint(
             ),
         ),
 )
+
+/** The repository default bridge is shared; replace its ranking argument only in PostDetail. */
+private fun resolveDelegatedRepositorySorting(): Pair<String, PlannedReplySortingHook> {
+    val candidates = Fingerprint(
+        definingClass = "Lcom/x/postdetail/",
+        name = "invokeSuspend",
+        strings = listOf("timelineRepository"),
+    ).scopedMatchAllOrNull().orEmpty()
+    return requireExactlyOne("NewX delegated reply sorting initializer", candidates.flatMap { match ->
+        val caller = match.method
+        val instructions = caller.instructions.toList()
+        instructions.mapIndexedNotNull { index, instruction ->
+            if (instruction.opcode !in setOf(Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE)) return@mapIndexedNotNull null
+            val reference = instruction.getReference<MethodReference>() ?: return@mapIndexedNotNull null
+            val types = reference.parameterTypes.map(CharSequence::toString)
+            if (!reference.definingClass.startsWith("Lcom/x/repositories/post/") || types.size != 6 ||
+                types.take(4) != listOf(reference.definingClass, "Z", "Z", "J") || types.last() != "I"
+            ) return@mapIndexedNotNull null
+            val enumClass = types[4]
+            val registers = instruction.registersUsed
+            val ranking = registers.getOrNull(5) ?: return@mapIndexedNotNull null
+            val mask = registers.getOrNull(6) ?: return@mapIndexedNotNull null
+            if (instructions.resolveIntegerLiteralOnCurrentPath(index, ranking) != 0 ||
+                instructions.resolveIntegerLiteralOnCurrentPath(index, mask) != 8
+            ) return@mapIndexedNotNull null
+            val target = mutableClassDefBy(reference.definingClass).methods.singleOrNull {
+                it.toString() == reference.toString()
+            } ?: return@mapIndexedNotNull null
+            if (target.instructions.none { isRelevanceSget(it) &&
+                    it.getReference<FieldReference>()?.type == enumClass } ||
+                target.instructions.none {
+                    it.opcode == Opcode.AND_INT_LIT8 && (it as? NarrowLiteralInstruction)?.narrowLiteral == 8
+                }
+            ) return@mapIndexedNotNull null
+            enumClass to PlannedReplySortingHook(index) {
+                caller.insertHook(index = index, relocateBranchTargets = true) {
+                    constClass(ranking, enumClass)
+                    invokeStatic(
+                        methodReference("$REPLY_SORTING_RESOLVER_DESCRIPTOR->getEnumDefault(Ljava/lang/Class;)Ljava/lang/Object;"),
+                        ranking,
+                    )
+                    moveResult(ranking, OBJECT_DESCRIPTOR)
+                    checkCast(ranking, enumClass)
+                    constInt(mask, 0)
+                }
+            }
+        }
+    })
+}
 
 /**
  * Targets the synthetic FunctionReference that handles a reply-sorting choice from the sheet.
@@ -462,26 +513,27 @@ val newXDefaultReplySortingPatch =
             val hooks = mutableListOf<PlannedReplySortingHook>()
 
             // Repository seed: the timeline repository initialization in invokeSuspend.
-            val match =
-                requireExactlyOne(
-                    label = "NewX Compose reply sorting initializer",
-                    candidates = NewXComposeReplySortingFingerprint.matchAllOrNull().orEmpty(),
-                )
-            val repositoryMethod = match.method
-            val targetSget =
-                requireExactlyOne(
+            val repositoryMatch = requireAtMostOne(
+                label = "NewX Compose reply sorting initializer",
+                candidates = NewXComposeReplySortingFingerprint.matchAllOrNull().orEmpty(),
+            )
+            val enumClass = if (repositoryMatch == null) {
+                val (type, hook) = resolveDelegatedRepositorySorting()
+                hooks += hook
+                type
+            } else {
+                val targetSget = requireExactlyOne(
                     label = "reply sorting initializer Relevance sget-object",
-                    candidates = match.instructionMatches.filter { matchedInstruction ->
-                        isRelevanceSget(matchedInstruction.instruction)
-                    },
+                    candidates = repositoryMatch.instructionMatches.filter { isRelevanceSget(it.instruction) },
                 )
-            val targetSgetIndex = targetSget.index
-            val sgetInstruction = targetSget.instruction as? OneRegisterInstruction
-                ?: throw PatchException("Reply sorting initializer Relevance sget-object has no register")
-            val sortRegister = sgetInstruction.registerA
-            val fieldRef = sgetInstruction.getReference<FieldReference>()
-                ?: throw PatchException("Missing field reference in reply sorting sget-object")
-            val enumClass = fieldRef.definingClass
+                val instruction = targetSget.instruction as OneRegisterInstruction
+                val type = instruction.getReference<FieldReference>()?.definingClass
+                    ?: throw PatchException("Missing field reference in reply sorting sget-object")
+                hooks += PlannedReplySortingHook(targetSget.index) {
+                    repositoryMatch.method.insertReplySortingDefault(targetSget.index, instruction.registerA, type)
+                }
+                type
+            }
             val enumDefinition =
                 runCatching { mutableClassDefBy(enumClass) }.getOrNull()
                     ?: throw PatchException("Resolved reply sorting enum is missing: $enumClass")
@@ -490,9 +542,6 @@ val newXDefaultReplySortingPatch =
                     "Resolved reply sorting type $enumClass is not an enum: " +
                         "superclass=${enumDefinition.superclass}",
                 )
-            }
-            hooks += PlannedReplySortingHook(targetSgetIndex) {
-                repositoryMethod.insertReplySortingDefault(targetSgetIndex, sortRegister, enumClass)
             }
 
             // UI state. 12.45.1+ keeps the sheet state in a PostDetail InstanceKeeper StateFlow; the

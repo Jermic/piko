@@ -1800,7 +1800,7 @@ val restoreTimelinePositionPatch =
                     "NewX save event visible-rows field",
                     mutableClassDefBy(eventType).fields.filter { field ->
                         !AccessFlags.STATIC.isSet(field.accessFlags) &&
-                            field.type == ARRAY_LIST_DESCRIPTOR
+                            field.toString() == extracted.rowsField.toString()
                     },
                 )
             if (!AccessFlags.PUBLIC.isSet(eventRowsField.accessFlags)) {
@@ -1931,7 +1931,7 @@ val restoreTimelinePositionPatch =
                 iget(
                     8,
                     saveAnchorBridge.p0Register + 1,
-                    fieldReference("$eventType->${eventRowsField.name}:$ARRAY_LIST_DESCRIPTOR"),
+                    eventRowsField,
                 )
                 iget(9, saveAnchorBridge.p0Register + 1, eventHolderField)
                 iget(10, saveAnchorBridge.p0Register, clockFieldDefinition)

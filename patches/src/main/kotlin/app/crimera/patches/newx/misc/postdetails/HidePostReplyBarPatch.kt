@@ -471,7 +471,7 @@ private fun resolvePostDetailReplyBarRenderer(): Match {
  * navigation-bar inset. Resolving that call chain keeps the container hooks independent of the
  * obfuscated minimal-composer and post-detail-sheet owners/method names.
  */
-private fun resolvePostDetailReplyBarContainers(renderer: Match): Pair<MutableMethod, MutableMethod> {
+private fun resolvePostDetailReplyBarContainers(renderer: Match): Triple<MutableMethod, MutableMethod, Boolean> {
     val rendererCaller =
         findUniqueCaller(
             target = renderer.originalMethod,
@@ -485,6 +485,7 @@ private fun resolvePostDetailReplyBarContainers(renderer: Match): Pair<MutableMe
             scope = COMPOSER_MINIMAL_SCOPE,
             label = "NewX minimal reply-bar composition caller",
             predicate = Method::isMinimalComposerContainerCaller,
+            allowCapturedCall = true,
         )
     val postDetailContainer =
         findUniqueCaller(
@@ -512,7 +513,8 @@ private fun resolvePostDetailReplyBarContainers(renderer: Match): Pair<MutableMe
             },
         )
 
-    return minimalMutableMethod to postDetailMutableMethod
+    val usesCapturedComposer = minimalContainerCaller.callSiteIndices(rendererCaller).isEmpty()
+    return Triple(minimalMutableMethod, postDetailMutableMethod, usesCapturedComposer)
 }
 
 private fun findUniqueCaller(
@@ -520,13 +522,33 @@ private fun findUniqueCaller(
     scope: String,
     label: String,
     predicate: (Method) -> Boolean,
+    allowCapturedCall: Boolean = false,
 ): Method {
+    val capturingLambdas = if (allowCapturedCall) {
+        buildSet {
+            classDefForEach { classDef ->
+                if (classDef.type.startsWith(scope) &&
+                    "Lkotlin/jvm/functions/Function2;" in classDef.interfaces &&
+                    classDef.methods.any { it.name == "invoke" && it.callSiteIndices(target).size == 1 }
+                ) {
+                    add(classDef.type)
+                }
+            }
+        }
+    } else emptySet()
     val candidates = buildList {
         classDefForEach { classDef ->
             if (!classDef.type.startsWith(scope)) return@classDefForEach
             classDef.methods.forEach { method ->
                 if (!predicate(method)) return@forEach
-                val callSites = method.callSiteIndices(target)
+                val callSites = method.callSiteIndices(target).ifEmpty {
+                    method.implementation?.instructions?.mapIndexedNotNull { index, instruction ->
+                        index.takeIf {
+                            instruction.opcode == Opcode.NEW_INSTANCE &&
+                                instruction.getReference<TypeReference>()?.type in capturingLambdas
+                        }
+                    }.orEmpty()
+                }
                 if (callSites.isNotEmpty()) add(method to callSites)
             }
         }
@@ -1362,15 +1384,33 @@ val newXHidePostReplyBarPatch =
         execute {
             val renderer =
                 resolvePostDetailReplyBarRenderer()
-            val (minimalContainer, postDetailSheetContainer) = resolvePostDetailReplyBarContainers(renderer)
+            val (minimalContainer, postDetailSheetContainer, usesCapturedComposer) =
+                resolvePostDetailReplyBarContainers(renderer)
             val postDetailNavigationInsetsHook =
                 resolvePostDetailNavigationInsetsHook(postDetailSheetContainer)
+            val postDetailInsetApplication =
+                postDetailSheetContainer.classifyInsetApplication(postDetailNavigationInsetsHook.callIndex)
+
+            // Newer builds reuse the captured composer in media and other screens. Disable just
+            // the post-detail caller so those surfaces keep their own reply and inset behavior.
+            if (usesCapturedComposer) {
+                if (postDetailInsetApplication == InsetApplicationKind.UNCONDITIONAL) {
+                    hidePostReplyBar.returnVoidIfEnabled(postDetailSheetContainer, 0)
+                } else {
+                    val callIndex = requireExactlyOne(
+                        "NewX post-detail captured composer call",
+                        postDetailSheetContainer.callSiteIndices(minimalContainer),
+                    )
+                    val continuation = postDetailSheetContainer.instructions.getOrNull(callIndex + 1)
+                        ?: throw PatchException("NewX post-detail captured composer has no continuation")
+                    hidePostReplyBar.branchIfEnabled(postDetailSheetContainer, callIndex, continuation)
+                }
+                return@execute
+            }
+
             val immersiveActionBarSafeAreaHook =
                 resolveImmersiveActionBarSafeAreaHook(minimalContainer)
             requireImmersiveOnlyPhotoViewerReply(minimalContainer, immersiveActionBarSafeAreaHook)
-
-            val postDetailInsetApplication =
-                postDetailSheetContainer.classifyInsetApplication(postDetailNavigationInsetsHook.callIndex)
 
             // MainActivity's navigation-bar padding is the screen-wide safe area, not reply-bar
             // spacing. Keep it so the remaining post actions stay above the gesture pill.
