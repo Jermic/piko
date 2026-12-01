@@ -384,21 +384,16 @@ private val MERGED_LAMBDA_CONSTRUCTOR_PARAMETERS =
 
 internal fun resolveNavBarItemContent(tabData: NewXNavBarTabData): NavBarItemContentTarget {
     // The content class calls the item renderer, so both are found from the renderer calls.
-    val rendererCalls =
+    val leadingParameters = listOf(ICONS_DESCRIPTOR_PREFIX, STRING_DESCRIPTOR, tabData.tabDataValueType)
+    val trailingParameters = listOf(COMPOSER_DESCRIPTOR, "I")
+    val rendererCalls = listOf(
+        leadingParameters + trailingParameters,
+        leadingParameters + "J" + trailingParameters,
+    ).flatMap { parameters ->
         Fingerprint(
-            filters = listOf(
-                methodCall(
-                    parameters = listOf(
-                        ICONS_DESCRIPTOR_PREFIX,
-                        STRING_DESCRIPTOR,
-                        tabData.tabDataValueType,
-                        COMPOSER_DESCRIPTOR,
-                        "I",
-                    ),
-                    returnType = "V",
-                ),
-            ),
-        ).matchAll()
+            filters = listOf(methodCall(parameters = parameters, returnType = "V")),
+        ).matchAllOrNull().orEmpty()
+    }
     val rendererCandidates =
         rendererCalls.map { match ->
             val reference = match.instructionMatches.first().getInstruction<ReferenceInstruction>()

@@ -16,6 +16,11 @@ import app.crimera.patches.newx.settings.newXToggle
 import app.crimera.patches.settings.settingStrings
 import app.crimera.patches.newx.utils.Constants.COMPATIBILITY_NEW_X
 import app.crimera.patches.common.requireExactlyOne
+import app.crimera.patches.common.requireAtMostOne
+import app.crimera.patches.common.scopedMatchAllOrNull
+import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.string
 import app.crimera.bytecode.Target
 import app.crimera.bytecode.insertHook
 import app.morphe.patcher.patch.PatchException
@@ -24,6 +29,7 @@ import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.p0Register
+import app.morphe.patcher.util.registersUsed
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Method
@@ -85,12 +91,45 @@ private fun resolveHazeBlurEnabledRecorder(): MutableMethod {
     }
 }
 
-private fun patchHazeBlurSetter(
+private fun patchResolvedHazeBlurStyle(disableBlur: ToggleSettingDefinition): Boolean {
+    val style = requireAtMostOne(
+        "NewX resolved Haze blur style",
+        Fingerprint(
+            definingClass = HAZE_SCOPE,
+            name = "toString",
+            filters = listOf(string("ResolvedHazeBlurStyle(blurEnabled=")),
+        ).scopedMatchAllOrNull().orEmpty(),
+    )?.originalClassDef ?: return false
+    val factory = requireExactlyOne(
+        "NewX resolved Haze blur style factory",
+        Fingerprint(
+            definingClass = HAZE_SCOPE,
+            returnType = style.type,
+        ).scopedMatchAllOrNull().orEmpty(),
+    ).method
+    val constructor = requireExactlyOne(
+        "NewX resolved Haze blur style construction",
+        factory.instructions.withIndex().filter { (_, instruction) ->
+            val reference = instruction.getReference<MethodReference>()
+            instruction.opcode in setOf(Opcode.INVOKE_DIRECT, Opcode.INVOKE_DIRECT_RANGE) &&
+                reference?.definingClass == style.type && reference.name == "<init>" &&
+                reference.parameterTypes.map(CharSequence::toString).count { it == BOOLEAN_DESCRIPTOR } == 1 &&
+                reference.parameterTypes.firstOrNull()?.toString() == BOOLEAN_DESCRIPTOR
+        },
+    )
+    val constructorRegisters = constructor.value.registersUsed
+    // The resolved style has one boolean, blurEnabled. The factory has already merged the overrides.
+    patchHazeBlurInput(factory, constructor.index, constructorRegisters[1], constructorRegisters, disableBlur)
+    return true
+}
+
+private fun patchHazeBlurInput(
     method: MutableMethod,
+    index: Int,
+    inputRegister: Int,
+    excludedRegisters: List<Int>,
     disableBlur: ToggleSettingDefinition,
 ) {
-    val receiverRegister = method.p0Register
-    val inputRegister = receiverRegister + 1
     if (inputRegister > 255) {
         throw PatchException(
             "NewX Haze blur setter input register exceeds bytecode limits: v$inputRegister",
@@ -100,11 +139,11 @@ private fun patchHazeBlurSetter(
     val read =
         disableBlur.injectRead(
             method = method,
-            index = 0,
-            excludedRegisters = listOf(receiverRegister, inputRegister),
+            index = index,
+            excludedRegisters = excludedRegisters,
             registerConstraint = SettingReadRegisterConstraint.FOUR_BIT,
         )
-    if (read.register == receiverRegister || read.register == inputRegister) {
+    if (read.register in excludedRegisters) {
         throw PatchException(
             "NewX Haze blur setting register aliases a setter parameter: v${read.register}",
         )
@@ -145,7 +184,10 @@ val newXDisableBlurPatch =
             )
 
         execute {
-            val setter = resolveHazeBlurEnabledRecorder()
-            patchHazeBlurSetter(setter, disableBlur)
+            if (!patchResolvedHazeBlurStyle(disableBlur)) {
+                val setter = resolveHazeBlurEnabledRecorder()
+                val receiver = setter.p0Register
+                patchHazeBlurInput(setter, 0, receiver + 1, listOf(receiver, receiver + 1), disableBlur)
+            }
         }
     }

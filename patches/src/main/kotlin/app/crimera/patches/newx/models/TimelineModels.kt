@@ -1,11 +1,13 @@
 package app.crimera.patches.newx.models
 
 import app.crimera.patches.common.ApkScoped
+import app.crimera.patches.common.requireExactlyOne
 import app.crimera.patches.newx.misc.extension.newXExtensionPatch
 import app.crimera.patches.newx.utils.Constants.TIMELINE_FILTER_DESCRIPTOR
 import app.crimera.bytecode.methodReference
 import app.crimera.patches.common.scopedMatchAll
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
@@ -13,8 +15,11 @@ import app.morphe.patcher.string
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.p0Register
+import app.morphe.util.cloneMutable
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.Method
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
@@ -100,6 +105,7 @@ internal data class ResolvedNewXTimelineModels(
     val moduleItemField: FieldReference,
     val moduleItemDispensableField: FieldReference,
     val moduleConstructor: MethodReference,
+    val moduleFeedbackFields: List<FieldReference>,
     val moduleItemConstructor: MethodReference,
 )
 
@@ -179,13 +185,11 @@ private fun resolveTimelineModels(): ResolvedNewXTimelineModels {
     )
 
     val moduleInnerContentField =
-        moduleClass.requireSingleInstanceField(LIST_DESCRIPTOR, "timeline module children")
+        moduleMatch.fieldForToStringLabel("UrtTimelineModule(innerContent=")
     val moduleHeaderField = moduleMatch.fieldForToStringLabel(", moduleHeader=")
     val moduleFooterField = moduleMatch.fieldForToStringLabel(", moduleFooter=")
     val moduleDisplayTypeField = moduleMatch.fieldForToStringLabel(", displayType=")
     val moduleSortIndexField = moduleClass.requireSingleInstanceField("J", "timeline module sort index")
-    val moduleEntryIdField =
-        moduleClass.requireSingleInstanceField(STRING_DESCRIPTOR, "timeline module entry ID")
     val moduleClientEventInfoField = moduleMatch.fieldForToStringLabel(", clientEventInfo=")
     val clientEventInfoDescriptor = clientEventInfoMatch.originalClassDef.type
     if (postClientEventInfoField.type != clientEventInfoDescriptor ||
@@ -206,13 +210,24 @@ private fun resolveTimelineModels(): ResolvedNewXTimelineModels {
         STRING_DESCRIPTOR,
         moduleClientEventInfoField.type,
     )
-    val moduleConstructor = moduleClass.methods.singleOrNull { method ->
-        method.name == "<init>" &&
-            method.parameterTypes.map(CharSequence::toString) == moduleConstructorParameters &&
-            method.returnType == "V"
-    } ?: throw PatchException(
-        "Expected one NewX timeline module constructor with $moduleConstructorParameters in $moduleClass",
+    val feedbackTypes = listOf(LIST_DESCRIPTOR, STRING_DESCRIPTOR)
+    val moduleConstructor = requireExactlyOne(
+        "NewX timeline module constructor",
+        moduleClass.methods.filter { method ->
+            val parameters = method.parameterTypes.map(CharSequence::toString)
+            method.name == "<init>" && method.returnType == "V" &&
+                (parameters == moduleConstructorParameters ||
+                    parameters == moduleConstructorParameters + feedbackTypes)
+        },
     )
+    // Constructor argument words include both halves of the long sort index.
+    val moduleEntryIdField = moduleConstructor.objectFieldAssignedFrom(argumentWord = 7, STRING_DESCRIPTOR)
+    val moduleFeedbackFields =
+        if (moduleConstructor.parameterTypes.size == moduleConstructorParameters.size) emptyList()
+        else listOf(
+            moduleConstructor.objectFieldAssignedFrom(argumentWord = 9, LIST_DESCRIPTOR),
+            moduleConstructor.objectFieldAssignedFrom(argumentWord = 10, STRING_DESCRIPTOR),
+        )
 
     val moduleItemField = moduleItemMatch.fieldForToStringLabel("UrtTimelineModuleItem(item=")
     val moduleItemDispensableField =
@@ -252,6 +267,7 @@ private fun resolveTimelineModels(): ResolvedNewXTimelineModels {
         moduleItemField = moduleItemField,
         moduleItemDispensableField = moduleItemDispensableField,
         moduleConstructor = moduleConstructor,
+        moduleFeedbackFields = moduleFeedbackFields,
         moduleItemConstructor = moduleItemConstructor,
     )
 }
@@ -508,8 +524,34 @@ private fun patchTimelineModelBridges(models: ResolvedNewXTimelineModels) {
                 "$OBJECT_DESCRIPTOR" + "J$STRING_DESCRIPTOR$OBJECT_DESCRIPTOR",
             OBJECT_DESCRIPTOR,
         )
-    copyModule.patchBridge {
-        val receiver = copyModule.p0Register
+    val feedbackAccessors = models.moduleFeedbackFields.map { field ->
+        moduleClass.resolveFieldAccessor(field, "timeline module feedback")
+    }
+    val constructorWords = 9 + feedbackAccessors.size
+    val bridge = if (feedbackAccessors.isEmpty()) copyModule else {
+        copyModule.cloneMutable(additionalRegisters = constructorWords + 1).also { expanded ->
+            filterClass.methods.remove(copyModule)
+            filterClass.methods.add(expanded)
+        }
+    }
+    bridge.patchBridge {
+        val input = bridge.p0Register
+        val receiver = if (feedbackAccessors.isEmpty()) input else 0
+        if (feedbackAccessors.isNotEmpty()) {
+            val original = constructorWords
+            move(original, input, OBJECT_DESCRIPTOR)
+            checkCast(original, models.moduleDescriptor)
+            feedbackAccessors.forEachIndexed { index, accessor ->
+                readModelAccessor(accessor, original, destination = 9 + index)
+            }
+            move(1, input + 1, LIST_DESCRIPTOR)
+            move(2, input + 2, OBJECT_DESCRIPTOR)
+            move(3, input + 3, OBJECT_DESCRIPTOR)
+            move(4, input + 4, OBJECT_DESCRIPTOR)
+            move(5, input + 5, "J")
+            move(7, input + 7, STRING_DESCRIPTOR)
+            move(8, input + 8, OBJECT_DESCRIPTOR)
+        }
         checkCast(receiver + 1, models.moduleInnerContentField.type)
         checkCast(receiver + 2, models.moduleHeaderField.type)
         checkCast(receiver + 3, models.moduleFooterField.type)
@@ -518,19 +560,26 @@ private fun patchTimelineModelBridges(models: ResolvedNewXTimelineModels) {
         newInstance(receiver, models.moduleDescriptor)
         invokeDirect(
             models.moduleConstructor,
-            receiver,
-            receiver + 1,
-            receiver + 2,
-            receiver + 3,
-            receiver + 4,
-            receiver + 5,
-            receiver + 6,
-            receiver + 7,
-            receiver + 8,
+            *IntArray(constructorWords) { receiver + it },
         )
         returnObject(receiver)
     }
 }
+
+/** Uses the constructor's direct writes to distinguish fields with identical descriptors. */
+private fun Method.objectFieldAssignedFrom(argumentWord: Int, descriptor: String): FieldReference =
+    requireExactlyOne(
+        "NewX timeline module constructor field for parameter word $argumentWord",
+        instructions.mapNotNull { instruction ->
+            if (instruction.opcode != Opcode.IPUT_OBJECT) return@mapNotNull null
+            val registers = instruction as? TwoRegisterInstruction ?: return@mapNotNull null
+            instruction.getReference<FieldReference>()?.takeIf { field ->
+                registers.registerA == p0Register + argumentWord &&
+                    registers.registerB == p0Register &&
+                    field.definingClass == definingClass && field.type == descriptor
+            }
+        },
+    )
 
 private fun isJavaListType(type: String): Boolean {
     if (type == LIST_DESCRIPTOR) return true

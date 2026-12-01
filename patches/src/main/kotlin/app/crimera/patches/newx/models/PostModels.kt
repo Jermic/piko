@@ -460,7 +460,6 @@ private fun resolveInlineActionBarModels(
         listOf(
             Fingerprint(
                 definingClass = INLINE_ACTION_BAR_SCOPE,
-                parameters = listOf(COMPOSER_DESCRIPTOR),
                 filters = listOf(
                     methodCall(
                         definingClass = canonicalPostInterfaceDescriptor,
@@ -470,7 +469,7 @@ private fun resolveInlineActionBarModels(
                     methodCall(smali = "Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z"),
                 ),
                 custom = { method, _ ->
-                    method.hasInlineActionCollectionResultFlow(
+                    method.hasInlinePresenterParameters() && method.hasInlineActionCollectionResultFlow(
                         definingClass = canonicalPostInterfaceDescriptor,
                         collectionType = canonicalPostInlineActionEntryField.type,
                         elementType = inlineActionModels.inlineActionEntryDescriptor,
@@ -479,7 +478,6 @@ private fun resolveInlineActionBarModels(
             ).scopedMatchAllOrNull().orEmpty(),
             Fingerprint(
                 definingClass = INLINE_ACTION_BAR_SCOPE,
-                parameters = listOf(COMPOSER_DESCRIPTOR),
                 filters = listOf(
                     methodCall(
                         definingClass = anchors.contextualPostDescriptor,
@@ -489,7 +487,7 @@ private fun resolveInlineActionBarModels(
                     methodCall(smali = "Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z"),
                 ),
                 custom = { method, _ ->
-                    method.hasInlineActionResultFlow(
+                    method.hasInlinePresenterParameters() && method.hasInlineActionResultFlow(
                         definingClass = anchors.contextualPostDescriptor,
                         returnType = inlineActionModels.inlineActionEntryDescriptor,
                     )
@@ -511,6 +509,11 @@ private fun resolveInlineActionBarModels(
         inlineActionBarDescriptor = inlineActionBarMatch.originalClassDef.type,
         inlineActionStateBuilder = inlineActionBarMatch.originalMethod,
     )
+}
+
+private fun Method.hasInlinePresenterParameters(): Boolean {
+    val parameters = parameterTypes.map(CharSequence::toString)
+    return parameters == listOf(COMPOSER_DESCRIPTOR) || parameters == listOf(COMPOSER_DESCRIPTOR, "I")
 }
 
 private fun Method.hasInlineActionResultFlow(
