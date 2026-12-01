@@ -383,14 +383,12 @@ public final class InlineDownloadButton {
      * null if absent.
      */
     static int[] mediaPosition(Object timelinePost, String url) {
-        String key = urlKey(url);
-        if (key == null) return null;
+        return contextualMediaPosition(getContextualPost(timelinePost), url);
+    }
 
-        Object post = getContextualPost(timelinePost);
-        if (post == null) {
-            NewXLogger.logger("media position: timeline post has no contextual post");
-            return null;
-        }
+    static int[] contextualMediaPosition(Object post, String url) {
+        String key = urlKey(url);
+        if (post == null || key == null) return null;
 
         List<DownloadItem> downloads = downloadItems(mediaFor(post));
         for (int index = 0; index < downloads.size(); index++) {

@@ -10,6 +10,7 @@ import app.crimera.patches.newx.models.newXTimelineModelResolutionPatch
 import app.crimera.patches.newx.models.fieldForToStringLabel
 import app.crimera.patches.newx.models.ModelFieldAccessor
 import app.crimera.patches.newx.models.readModelAccessor
+import app.crimera.patches.newx.models.resolvedNewXPostModels
 import app.crimera.patches.newx.models.resolvedNewXTimelineModels
 import app.crimera.patches.newx.models.resolveFieldAccessor
 import app.crimera.patches.newx.premium.NewXVideoTabDownloadHandlerFingerprint
@@ -38,6 +39,7 @@ import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.registersUsed
+import app.morphe.util.cloneMutable
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.BuilderOffsetInstruction
@@ -58,6 +60,8 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 private const val EXTENSION = "Lapp/morphe/extension/newx/misc/NativeDownloadRouter;"
 private const val NATIVE_DOWNLOAD_ROUTE =
     "$EXTENSION->route(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Z"
+private const val CONTEXTUAL_DOWNLOAD_ROUTE =
+    "$EXTENSION->routeContextualPost(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Z"
 private const val REDIRECT_SETTING = "newx.content.inline_download.redirect_native"
 private const val STRING_DESCRIPTOR = "Ljava/lang/String;"
 private const val OBJECT_DESCRIPTOR = "Ljava/lang/Object;"
@@ -96,25 +100,22 @@ private data class ResolvedNewXNativeDownloader(
     val photoDownload: MutableMethod,
 )
 
-private sealed interface NativePostSource {
-    val thisRegister: Int
-    val field: FieldReference
-}
+private sealed interface NativePostSource
 
 /** The post timeline item is read directly from a field on the downloader. */
 private data class DirectPostSource(
-    override val thisRegister: Int,
-    override val field: FieldReference,
+    val thisRegister: Int,
+    val field: FieldReference,
 ) : NativePostSource
 
 /** The handler's `this` holds a video-tab state object whose field is the timeline item. */
 private data class HandlerPostSource(
-    override val thisRegister: Int,
+    val thisRegister: Int,
     val containerField: FieldReference,
     val accessor: ModelFieldAccessor,
-) : NativePostSource {
-    override val field: FieldReference get() = accessor.field
-}
+) : NativePostSource
+
+private data class ContextualPostParameter(val register: Int) : NativePostSource
 
 internal data class ResolvedVideoTabPostTuple(
     val containerField: FieldReference,
@@ -367,11 +368,23 @@ private fun resolveVideoTabHooks(
     downloader: ResolvedNewXNativeDownloader,
     postDescriptor: String,
 ): List<NativeDownloadHook> {
-    val method =
+    val originalMethod =
         requireExactlyOne(
             "NewX video-tab download handler",
             NewXVideoTabDownloadHandlerFingerprint.scopedMatchAll(),
         ).method
+    val contextualPostType = resolvedNewXPostModels().contextualPostDescriptor
+    val hasContextualPostParameter = originalMethod.parameterTypes.size == 2 &&
+        originalMethod.parameterTypes[1].toString() == contextualPostType
+    val method = if (hasContextualPostParameter) {
+        // The original handler reuses this argument's register for the URL before dispatch.
+        // Keep the incoming parameter in the clone's new parameter block for both paths.
+        val expanded = originalMethod.cloneMutable(additionalRegisters = 3)
+        val owner = mutableClassDefBy(originalMethod.definingClass)
+        owner.methods.remove(originalMethod)
+        owner.methods.add(expanded)
+        expanded
+    } else originalMethod
     return buildList {
         val nativeDispatch =
             requireExactlyOne(
@@ -401,7 +414,9 @@ private fun resolveVideoTabHooks(
                 "NewX video-tab watermarked dispatch has an unexpected register range in $method",
             )
         }
-        val post =
+        val post = if (hasContextualPostParameter) {
+            ContextualPostParameter(method.p0Register + 2)
+        } else {
             resolveVideoTabPost(
                 method = method,
                 postDescriptor = postDescriptor,
@@ -410,6 +425,7 @@ private fun resolveVideoTabHooks(
                 watermarkedDispatchIndex = watermarkedIndex,
                 nativeDispatchIndex = nativeDispatch.first,
             )
+        }
         add(
             NativeDownloadHook(
                 method = method,
@@ -1256,6 +1272,7 @@ private fun NativeDownloadHook.install() {
         val workRegister = scratchRegister()
         when (val source = post) {
             is DirectPostSource -> iget(postRegister, source.thisRegister, source.field)
+            is ContextualPostParameter -> move(postRegister, source.register, OBJECT_DESCRIPTOR)
             is HandlerPostSource -> {
                 move(workRegister, source.thisRegister, OBJECT_DESCRIPTOR)
                 iget(postRegister, workRegister, source.containerField)
@@ -1265,7 +1282,7 @@ private fun NativeDownloadHook.install() {
             }
         }
         invokeStatic(
-            methodReference(NATIVE_DOWNLOAD_ROUTE),
+            methodReference(if (post is ContextualPostParameter) CONTEXTUAL_DOWNLOAD_ROUTE else NATIVE_DOWNLOAD_ROUTE),
             postRegister,
             moveToScratchIfHigh(urlRegister, STRING_DESCRIPTOR),
             moveToScratchIfHigh(mimeRegister, STRING_DESCRIPTOR),

@@ -527,22 +527,28 @@ private fun resolvePagingEvent(classDefs: List<ClassDef>): ResolvedPagingEvent {
     val nativeTriggerCandidates =
         Fingerprint(filters = listOf(methodCall(definingClass = stateInterface.type)))
             .matchAllOrNull().orEmpty().map { it.originalMethod }.filter { method ->
-                if (!AccessFlags.STATIC.isSet(method.accessFlags)) return@filter false
-                if (method.parameterTypes.size != 5) return@filter false
                 if (method.returnType != VOID_DESCRIPTOR) return@filter false
-                // The scroll state (LazyListState) is obfuscated too; match it by the
-                // stable lazy scope instead of its release-specific short name. The
-                // lazy/grid state lives deeper and is excluded by the direct-scope check.
                 val parameters = method.parameterDescriptors()
-                parameters.size == 5 &&
+                val legacy = !AccessFlags.STATIC.isSet(method.accessFlags) &&
+                    parameters.size == 5 &&
                     parameters[0] == stateInterface.type &&
                     isDirectDescriptorInScope(parameters[1], COMPOSE_LAZY_SCOPE) &&
                     parameters[2] == FUNCTION2 &&
                     parameters[3] == COMPOSER &&
                     parameters[4] == INT_DESCRIPTOR
+                val outlined = AccessFlags.STATIC.isSet(method.accessFlags) &&
+                    method.definingClass.startsWith(BOTTOM_PAGING_SCOPE) &&
+                    parameters.size == 6 &&
+                    parameters[0] == INT_DESCRIPTOR &&
+                    isDirectDescriptorInScope(parameters[1], COMPOSE_LAZY_SCOPE) &&
+                    parameters[2] == COMPOSER &&
+                    parameters[3] == stateInterface.type &&
+                    parameters[4] == "Lkotlin/jvm/functions/Function0;" &&
+                    parameters[5] == FUNCTION2
+                legacy || outlined
             }
     val nativeTrigger =
-        requireExactlyOne("NewX native bottom paginator scroll trigger", nativeTriggerCandidates)
+        requireExactlyOne("NewX native bottom paginator scroll trigger for ${stateInterface.type}", nativeTriggerCandidates)
     val triggerStateMethods =
         nativeTrigger.implementation?.instructions
             ?.mapNotNull { instruction -> instruction.getReference<MethodReference>() }
@@ -555,7 +561,11 @@ private fun resolvePagingEvent(classDefs: List<ClassDef>): ResolvedPagingEvent {
     val thresholdMethod = requireExactlyOne(
         "NewX native bottom paginator threshold state method",
         triggerStateMethods.filter { reference ->
-            reference.returnType == INT_DESCRIPTOR
+            reference.returnType == INT_DESCRIPTOR &&
+                stateInterface.methods.any { method ->
+                    method.name == reference.name && method.parameterTypes.isEmpty() &&
+                        method.returnType == INT_DESCRIPTOR && AccessFlags.ABSTRACT.isSet(method.accessFlags)
+                }
         },
     ).toNativeCall()
     val needsMoreMethod = requireExactlyOne(

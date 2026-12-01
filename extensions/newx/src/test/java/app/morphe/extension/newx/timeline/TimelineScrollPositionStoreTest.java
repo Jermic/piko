@@ -70,6 +70,18 @@ public final class TimelineScrollPositionStoreTest {
     }
 
     @Test
+    public void bellNotificationsDoNotSavePersistentScrollPositions() {
+        String identity = "DEVICE_FOLLOW101_All";
+        assertNull(
+                TimelineScrollPositionStore.accountStorageKey(101, "DEVICE_FOLLOW", identity, true, false)
+        );
+        assertNull(TimelineScrollPositionStore.storageKey("DEVICE_FOLLOW", identity, false, false));
+        assertNull(TimelineScrollPositionStore.storageKey("DEVICE_FOLLOW", null, true, false));
+        assertNull(TimelineScrollPositionStore.storageKey("DEVICE_FOLLOW", "DEVICE_FOLLOW101_Verified", true, false));
+        assertNull(TimelineScrollPositionStore.storageKey("NOTIFICATION_DETAIL", identity, true, false));
+    }
+
+    @Test
     public void profileKeysRequireTheProfileToggleAndProfileId() {
         assertNull(
                 TimelineScrollPositionStore.storageKey(

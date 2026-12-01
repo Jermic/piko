@@ -689,7 +689,11 @@ private fun Method.hasInlineActionCollectionResultFlow(
             }
         }
 
-        if (instruction.opcode == Opcode.MOVE_RESULT_OBJECT) {
+        if (instruction.opcode == Opcode.NEW_INSTANCE &&
+            instruction.getReference<TypeReference>()?.type == elementType
+        ) {
+            (instruction as? OneRegisterInstruction)?.registerA?.let(valueRegisters::add)
+        } else if (instruction.opcode == Opcode.MOVE_RESULT_OBJECT) {
             val resultRegister = (instruction as? OneRegisterInstruction)?.registerA
             if (resultRegister != null) {
                 valueRegisters.remove(resultRegister)

@@ -61,6 +61,7 @@ import com.android.tools.smali.dexlib2.builder.instruction.BuilderSwitchElement
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
@@ -76,7 +77,6 @@ private const val PALETTE_CONSTRUCTOR_PARAMETERS = "ZJJJJJJJJJJJJJJJJJ"
 private const val PALETTE_COLOR_COUNT = 17
 private const val ACCENT_TONE_COUNT = 13
 private const val COLOR_SCALE_COUNT = 10
-private const val EXPECTED_FACTORY_COUNT = 3
 private const val REQUIRED_FACTORY_REGISTER_COUNT = 37
 private const val ACCENT_SETTINGS_SCRATCH_REGISTER_COUNT = 3
 private const val ACCENT_SETTINGS_SNAPSHOT_INSTRUCTION_COUNT = 2
@@ -252,7 +252,9 @@ val dynamicColorPatch =
 
         execute {
             val providerMatches =
-                HorizonThemePaletteProviderFingerprint.scopedMatchAll()
+                HorizonThemePaletteProviderFingerprint.scopedMatchAllOrNull().orEmpty().ifEmpty {
+                    twoModePaletteProviderFingerprints.getValue("Lcom/x/compose/theme/").scopedMatchAll()
+                }
             val provider =
                 requireExactlyOne(
                     "NewX Horizon theme palette provider",
@@ -269,10 +271,10 @@ val dynamicColorPatch =
             val cacheFieldsByKind = provider.resolvePaletteCacheFields(paletteDescriptor)
             val cacheFieldDescriptors = cacheFieldsByKind.values.map(FieldReference::toString).toSet()
             val factories =
-                PaletteKind.values().map { kind ->
+                cacheFieldsByKind.map { (kind, field) ->
                     resolveFactory(
                         kind,
-                        cacheFieldsByKind.getValue(kind),
+                        field,
                         cacheFieldDescriptors,
                         paletteDescriptor,
                         constructorContract,
@@ -280,10 +282,10 @@ val dynamicColorPatch =
                 }
 
             if (factories.map { it.method to it.paletteAllocation.index }.distinct().size !=
-                EXPECTED_FACTORY_COUNT
+                cacheFieldsByKind.size
             ) {
                 throw PatchException(
-                    "Expected $EXPECTED_FACTORY_COUNT distinct NewX palette factory branches, found " +
+                    "Expected ${cacheFieldsByKind.size} distinct NewX palette factory branches, found " +
                         factories.joinToString(),
                 )
             }
@@ -495,7 +497,7 @@ private fun MutableMethod.resolvePaletteCacheFields(
             paletteCacheFieldAt(branchStart, paletteDescriptor)
         }
     val cacheFields = fieldsByKind.values.toList()
-    if (cacheFields.distinctBy(FieldReference::toString).size != PaletteKind.values().size) {
+    if (cacheFields.distinctBy(FieldReference::toString).size != selectorByKind.size) {
         throw PatchException("NewX theme variants do not resolve distinct caches: $fieldsByKind")
     }
     if (cacheFields.map { field -> field.definingClass }.distinct().size != 1) {
@@ -529,7 +531,15 @@ private fun resolveThemeVariantSelectors(
             )
     val themeVariantFieldNames = PaletteKind.values().map(PaletteKind::themeVariantFieldName).toSet()
 
-    return PaletteKind.values().associateWith { kind ->
+    val enumType = requireExactlyOne(
+        "NewX theme variant enum",
+        instructions.mapNotNull { insn ->
+            insn.getReference<FieldReference>()?.takeIf { it.name in themeVariantFieldNames }?.definingClass
+        }.distinct(),
+    )
+    val fields = mutableClassDefBy(enumType).staticFields.map { it.name }
+    val kinds = PaletteKind.values().filter { it != PaletteKind.DIM || it.themeVariantFieldName in fields }
+    return kinds.associateWith { kind ->
         val enumReads = instructions.withIndex().filter { indexed ->
             indexed.value.opcode == Opcode.SGET_OBJECT &&
                 indexed.value.getReference<FieldReference>()?.name == kind.themeVariantFieldName
@@ -595,7 +605,7 @@ private fun resolveThemeVariantSelectors(
             .narrowLiteral
     }.also { selectorsByKind ->
         val selectors = selectorsByKind.values
-        if (selectors.size != PaletteKind.values().size || selectors.toSet().size != selectors.size) {
+        if (selectors.toSet().size != selectors.size) {
             throw PatchException("NewX theme-variant selectors are not distinct: $selectorsByKind")
         }
     }
@@ -622,7 +632,9 @@ private fun MutableMethod.paletteCacheFieldAt(
         sequence[1].opcode != Opcode.INVOKE_VIRTUAL ||
         sequence[2].opcode != Opcode.MOVE_RESULT_OBJECT ||
         sequence[3].opcode != Opcode.CHECK_CAST ||
-        sequence[3].getReference<TypeReference>()?.type != paletteDescriptor
+        sequence[3].getReference<TypeReference>()?.type?.let { type ->
+            type == paletteDescriptor || paletteDescriptor in mutableClassDefBy(type).interfaces
+        } != true
     ) {
         throw PatchException("NewX palette cache branch has an unexpected shape at $index: $this")
     }
@@ -654,9 +666,9 @@ private fun resolveFactory(
         indexed.value.opcode == Opcode.SPUT_OBJECT &&
             indexed.value.getReference<FieldReference>()?.toString() in cacheFieldDescriptors
     }
-    if (cacheStores.size != EXPECTED_FACTORY_COUNT) {
+    if (cacheStores.size != cacheFieldDescriptors.size) {
         throw PatchException(
-            "Expected $EXPECTED_FACTORY_COUNT NewX palette cache stores, found " +
+            "Expected ${cacheFieldDescriptors.size} NewX palette cache stores, found " +
                 "${cacheStores.size}: ${cacheStores.joinToString()}",
         )
     }
@@ -1010,7 +1022,9 @@ private fun MutableMethod.resolvePaletteConstructor(
 
 private fun patchDynamicAccentPalettes() {
     val providerMatches =
-        NewXDynamicColorPaletteProviderFingerprint.scopedMatchAll()
+        NewXDynamicColorPaletteProviderFingerprint.scopedMatchAllOrNull().orEmpty().ifEmpty {
+            twoModePaletteProviderFingerprints.getValue("Lcom/x/compose/core/").scopedMatchAll()
+        }
     val provider =
         requireExactlyOne("NewX dynamic color-scale provider", providerMatches).method
     val paletteInterfaceDescriptor = provider.returnType
@@ -1027,7 +1041,7 @@ private fun patchDynamicAccentPalettes() {
             .filter { descriptor ->
                 paletteInterfaceDescriptor in mutableClassDefBy(descriptor).interfaces
             }
-    if (implementationCasts.size != 3) {
+    if (implementationCasts.size !in 2..3) {
         throw PatchException(
             "Expected three NewX dynamic palette casts, found ${implementationCasts.size}: " +
                 implementationCasts.joinToString(),
@@ -1035,16 +1049,31 @@ private fun patchDynamicAccentPalettes() {
     }
 
     val castsByDescriptor = implementationCasts.groupingBy { descriptor -> descriptor }.eachCount()
-    val standardDescriptor =
-        castsByDescriptor.entries.singleOrNull { entry -> entry.value == 1 }?.key
-            ?: throw PatchException(
-                "Expected one standard NewX dynamic palette cast: $castsByDescriptor",
-            )
-    val darkDescriptor =
-        castsByDescriptor.entries.singleOrNull { entry -> entry.value == 2 }?.key
-            ?: throw PatchException(
-                "Expected two shared dark NewX dynamic palette casts: $castsByDescriptor",
-            )
+    val (standardDescriptor, darkDescriptor) = if (implementationCasts.size == 2) {
+        val fieldsByKind = provider.resolvePaletteCacheFields(paletteInterfaceDescriptor)
+        fun paletteCast(kind: PaletteKind): String {
+            val cacheField = fieldsByKind.getValue(kind)
+            val index = provider.instructions.indexOfFirst {
+                it.getReference<FieldReference>()?.toString() == cacheField.toString()
+            }
+            return provider.instructions.getOrNull(index + 3)?.getReference<TypeReference>()?.type
+                ?: throw PatchException("NewX dynamic palette cast not found for $kind")
+        }
+        paletteCast(PaletteKind.STANDARD) to paletteCast(PaletteKind.LIGHTS_OUT)
+    } else {
+        val standard = castsByDescriptor.entries.singleOrNull { it.value == 1 }?.key
+            ?: throw PatchException("Expected one standard NewX dynamic palette cast: $castsByDescriptor")
+        val dark = castsByDescriptor.entries.singleOrNull { it.value == 2 }?.key
+            ?: throw PatchException("Expected two shared dark NewX dynamic palette casts: $castsByDescriptor")
+        standard to dark
+    }
+
+    if (mutableClassDefBy(standardDescriptor).methods.none { it.name == "<init>" && it.parameterTypes.isEmpty() } ||
+        mutableClassDefBy(darkDescriptor).methods.none { it.name == "<init>" && it.parameterTypes.isEmpty() }
+    ) {
+        patchLiteralAccentGetters(standardDescriptor, darkDescriptor)
+        return
+    }
 
     val standardConstructor = resolveNoArgConstructor(standardDescriptor)
     val darkConstructor = resolveNoArgConstructor(darkDescriptor)
@@ -1083,6 +1112,56 @@ private fun patchDynamicAccentPalettes() {
         tonesByField,
         expandedDark.scratchRegisterStart,
     )
+}
+
+// The packed sRGB values of the native blue ramp, from lightest to darkest.
+private val blueRampTones = listOf(
+    0xFFEAFAFFL, 0xFFD7F6FFL, 0xFFBFF2FFL, 0xFF97E3FFL, 0xFF6BC9FBL, 0xFF43B3F6L, 0xFF1D9BF0L,
+    0xFF0083EBL, 0xFF006FD6L, 0xFF005AC2L, 0xFF003886L, 0xFF00154AL, 0xFF02113DL,
+).mapIndexed { tone, argb -> (argb shl 32) to tone }.toMap()
+
+private fun patchLiteralAccentGetters(standardDescriptor: String, darkDescriptor: String) {
+    val gettersByPalette = listOf(standardDescriptor, darkDescriptor).map { descriptor ->
+        val getters = mutableClassDefBy(descriptor).methods.mapNotNull { method ->
+            if (method.parameterTypes.isNotEmpty() || method.returnType != "J") return@mapNotNull null
+            val code = method.implementation?.instructions ?: return@mapNotNull null
+            if (code.size != 2 || code[1].opcode != Opcode.RETURN_WIDE) return@mapNotNull null
+            val literal = code[0] as? WideLiteralInstruction ?: return@mapNotNull null
+            val tone = blueRampTones[literal.wideLiteral] ?: return@mapNotNull null
+            val register = (code[1] as OneRegisterInstruction).registerA
+            if ((code[0] as? OneRegisterInstruction)?.registerA != register ||
+                method.p0Register in register..register + 1
+            ) return@mapNotNull null
+            method.name to Triple(method, register, tone)
+        }
+        if (getters.size != ACCENT_TONE_COUNT ||
+            getters.map { it.second.third }.sorted() != (0 until ACCENT_TONE_COUNT).toList()
+        ) {
+            throw PatchException("NewX inline accent ramp has incomplete coverage in $descriptor")
+        }
+        getters.toMap()
+    }
+    val (standard, dark) = gettersByPalette
+    if (standard.keys != dark.keys || standard.any { (name, entry) ->
+            entry.third + dark.getValue(name).third != ACCENT_TONE_COUNT - 1
+        }
+    ) {
+        throw PatchException("NewX inline dark accent ramp does not reverse the standard ramp")
+    }
+    for ((method, colorRegister, tone) in standard.values + dark.values) {
+        val enabledRegister = method.p0Register
+        method.insertHook(index = 1, relocateBranchTargets = true) {
+            invokeStatic(methodReference(PALETTE_IS_ENABLED_METHOD))
+            moveResult(enabledRegister, "Z")
+            invokeStatic(
+                methodReference("$DYNAMIC_COLOR_PALETTE_DESCRIPTOR->accentTone$tone(JZ)J"),
+                colorRegister,
+                colorRegister + 1,
+                enabledRegister,
+            )
+            moveResult(colorRegister, "J")
+        }
+    }
 }
 
 private fun resolveNoArgConstructor(descriptor: String): MutableMethod {
@@ -1289,7 +1368,7 @@ private fun patchInlineActionTints() {
     }
     val activatedTint = tintMethod.injectActivatedLikeTint(unfavoriteRead.index)
     if (likeComposable != null) {
-        patchLikeIconComposable(likeComposable, activatedTint.field)
+        patchLikeIconComposable(likeComposable, activatedTint)
     } else {
         requireExactlyOne(
             "NewX unified like-button renderer receiving the activated tint",
@@ -1588,10 +1667,11 @@ private fun patchXdsChromeBackground(): Pair<MutableMethod, FieldReference> {
         darkConstructionCount
     }
     if (schemeBackgroundFields.isEmpty()) {
-        throw PatchException(
-            "NewX XDS chrome background field has no unique dark scheme candidate: " +
-                schemeResolution.joinToString(),
-        )
+        return patchInlineXdsChromeBackground(backgroundFields)
+            ?: throw PatchException(
+                "NewX XDS chrome background field has no unique dark scheme candidate: " +
+                    schemeResolution.joinToString(),
+            )
     }
     val backgroundField =
         primaryChromeBackgroundField(schemeBackgroundFields)
@@ -1664,6 +1744,31 @@ private fun primaryChromeBackgroundField(candidates: List<FieldReference>): Fiel
         if (instruction.opcode != Opcode.IGET_WIDE) return@firstNotNullOfOrNull null
         instruction.getReference<FieldReference>()?.takeIf { field -> field.toString() in candidateNames }
     }
+}
+
+private fun patchInlineXdsChromeBackground(fields: List<FieldReference>): Pair<MutableMethod, FieldReference>? {
+    val chromeBackground = primaryChromeBackgroundField(
+        fields.filter { it.definingClass.startsWith("Lcom/x/xds/core/") },
+    ) ?: return null
+    val schemeClass = mutableClassDefBy(chromeBackground.definingClass)
+    val constructor = requireExactlyOne("NewX inline XDS scheme constructor", schemeClass.methods.filter {
+        it.name == "<init>" && it.parameterTypes.firstOrNull()?.toString() == "J" &&
+            it.assignsFirstColorParameter(chromeBackground)
+    })
+    val adapter = requireExactlyOne("NewX inline XDS default scheme constructor", schemeClass.methods.filter {
+        it.name == "<init>" && it.parameterTypes.map(CharSequence::toString) == listOf("I", "I", "J", "J") &&
+            it.delegatesToConstructor(constructor)
+    })
+    val darkBackground = 0xFF030303L shl 32
+    val load = requireExactlyOne("NewX XDS native dark background literal", adapter.instructions.withIndex().filter {
+        (it.value as? WideLiteralInstruction)?.wideLiteral == darkBackground
+    })
+    val color = (load.value as OneRegisterInstruction).registerA
+    adapter.insertHook(index = load.index + 1, relocateBranchTargets = false) {
+        invokeStatic(methodReference(XDS_CHROME_BACKGROUND_METHOD), color, color + 1)
+        moveResult(color, "J")
+    }
+    return constructor to chromeBackground
 }
 
 /** [role] mirrors `DynamicColorPalette.XDS_FOREGROUND_*`. */
@@ -2633,8 +2738,10 @@ private fun Instruction.isComposeRendererCall(): Boolean {
         "J" in parameters
 }
 
+private val nativeLikeTint = 0xFFF91880L shl 32
+
 internal data class ResolvedActivatedLikeTint(
-    val field: FieldReference,
+    val field: FieldReference?,
     val rendererCallIndex: Int,
 )
 
@@ -2728,8 +2835,9 @@ internal fun MutableMethod.injectActivatedLikeTint(unfavoriteIndex: Int): Resolv
 
             methodInstructions.withIndex().filter { indexed ->
                 indexed.index in (unary.index + 1) until activeEnd &&
-                    indexed.value.opcode == Opcode.SGET_WIDE &&
-                    indexed.value.getReference<FieldReference>()?.type == "J"
+                    ((indexed.value.opcode == Opcode.SGET_WIDE &&
+                        indexed.value.getReference<FieldReference>()?.type == "J") ||
+                        (indexed.value as? WideLiteralInstruction)?.wideLiteral == nativeLikeTint)
             }.filter { indexed ->
                 val colorRegister = (indexed.value as? OneRegisterInstruction)?.registerA
                     ?: return@filter false
@@ -2740,7 +2848,6 @@ internal fun MutableMethod.injectActivatedLikeTint(unfavoriteIndex: Int): Resolv
     val colorLoad =
         requireExactlyOne("NewX activated-like tint load in the active branch of $this", colorCandidates)
     val activeLikeField = colorLoad.value.getReference<FieldReference>()
-        ?: throw PatchException("NewX activated-like tint field is missing: $this")
     val colorRegister = (colorLoad.value as? OneRegisterInstruction)?.registerA
         ?: throw PatchException("NewX activated-like tint is not a one-register wide load: $this")
     val rendererCallIndex = requireExactlyOne(
@@ -2824,7 +2931,7 @@ private fun MutableMethod.resolveLottieRenderer(): ResolvedLottieRenderer {
 
 private fun patchLikeIconComposable(
     composable: MutableMethod,
-    activeLikeField: FieldReference,
+    activeTint: ResolvedActivatedLikeTint,
 ) {
     val lottieRenderer = composable.resolveLottieRenderer()
     val rangeInstruction = lottieRenderer.instruction as? RegisterRangeInstruction
@@ -2842,14 +2949,18 @@ private fun patchLikeIconComposable(
         invokeStatic(methodReference(INLINE_LIKE_ANIMATION_METHOD), animationRegister)
         moveResult(animationRegister, "Z")
     }
-    lottieRenderer.method.injectLottieFallbackTint(activeLikeField)
+    lottieRenderer.method.injectLottieFallbackTint(activeTint.field)
 }
 
-private fun MutableMethod.injectLottieFallbackTint(activeLikeField: FieldReference) {
+private fun MutableMethod.injectLottieFallbackTint(activeLikeField: FieldReference?) {
     val colorLoads =
         instructions.withIndex().filter { (_, instruction) ->
-            instruction.opcode == Opcode.SGET_WIDE &&
-                instruction.getReference<FieldReference>()?.toString() == activeLikeField.toString()
+            if (activeLikeField == null) {
+                (instruction as? WideLiteralInstruction)?.wideLiteral == nativeLikeTint
+            } else {
+                instruction.opcode == Opcode.SGET_WIDE &&
+                    instruction.getReference<FieldReference>()?.toString() == activeLikeField.toString()
+            }
         }
     val colorLoad = requireExactlyOne("NewX Lottie fallback tint", colorLoads)
     val colorRegister = (colorLoad.value as? OneRegisterInstruction)?.registerA

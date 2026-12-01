@@ -104,6 +104,11 @@ public final class NavBarReplacement {
         }
     }
 
+    /** Only an explicitly assigned slot opens the native bell notifications timeline. */
+    public static boolean opensDeviceFollowPosts(Object tab) {
+        return NavBarCatalog.DEVICE_FOLLOW_POSTS.equals(configuredDestination(tab));
+    }
+
     private static String configuredDestination(Object tab) {
         if (tab == null) return null;
         return NavBarConfig.shared().destinationFor(tab.toString());

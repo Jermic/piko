@@ -10,6 +10,12 @@ import app.crimera.patches.newx.utils.Constants.COMPATIBILITY_NEW_X
 import app.crimera.bytecode.insertHook
 import app.crimera.patches.common.scopedMatchAllOrNull
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.string
+import app.crimera.patches.common.requireExactlyOne
+import app.crimera.patches.common.scopedMatchAll
+import app.crimera.patches.newx.models.fieldForToStringLabel
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import app.morphe.patcher.Match
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
@@ -149,6 +155,32 @@ private fun unlockColorCustomization(match: Match) {
         }
 }
 
+private object DisplaySettingsStateFingerprint : Fingerprint(
+    definingClass = DISPLAY_SETTINGS_SCOPE,
+    name = "toString",
+    filters = listOf(string("DisplaySettingsState(darkModeState="), string(", hasPremium=")),
+)
+
+private fun unlockDisplaySettingsState() {
+    val state = requireExactlyOne("NewX display settings state", DisplaySettingsStateFingerprint.scopedMatchAll())
+    val flag = state.fieldForToStringLabel(", hasPremium=")
+    val constructor = requireExactlyOne(
+        "NewX display settings constructor",
+        state.classDef.methods.filter { method ->
+            method.name == "<init>" && method.instructions.any {
+                it.opcode == Opcode.IPUT_BOOLEAN && it.getReference<FieldReference>()?.toString() == flag.toString()
+            }
+        },
+    )
+    val write = requireExactlyOne("NewX display settings premium field write", constructor.instructions.withIndex().filter {
+        it.value.opcode == Opcode.IPUT_BOOLEAN && it.value.getReference<FieldReference>()?.toString() == flag.toString()
+    })
+    val register = (write.value as TwoRegisterInstruction).registerA
+    constructor.insertHook(index = write.index, relocateBranchTargets = true) {
+        constInt(register, 1)
+    }
+}
+
 @Suppress("unused")
 val newXUnlockColorCustomizationPatch =
     patch(
@@ -160,6 +192,10 @@ val newXUnlockColorCustomizationPatch =
 
         execute {
             val matches = NewXDisplaySettingsPremiumStateFingerprint.scopedMatchAllOrNull().orEmpty()
+            if (matches.isEmpty()) {
+                unlockDisplaySettingsState()
+                return@execute
+            }
             if (matches.size != 1) {
                 throw PatchException(
                     "Expected one NewX display-settings state combiner, found ${matches.size}: " +

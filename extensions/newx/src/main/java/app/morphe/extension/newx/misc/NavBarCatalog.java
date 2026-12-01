@@ -23,6 +23,8 @@ import app.morphe.extension.shared.StringRef;
  * their app objects for runtime rendering and their drawable resource ids for the editor UI.
  */
 public final class NavBarCatalog {
+    static final String DEVICE_FOLLOW_POSTS = "DEVICE_FOLLOW_POSTS";
+
     public static final class Destination {
         public final String id;
         public final int titleResourceId;
@@ -101,6 +103,11 @@ public final class NavBarCatalog {
         if (DESTINATIONS.put(id, new Destination(id, 0, titleResourceName, icon, drawableRes)) == null) {
             DESTINATION_ORDER.add(id);
         }
+    }
+
+    /** Injection point: registers the native bell notifications timeline as an optional target. */
+    public static void registerDeviceFollowPosts(Object icon, int drawableRes) {
+        registerDestination(DEVICE_FOLLOW_POSTS, "piko_newx_nav_bar_device_follow_posts", icon, drawableRes);
     }
 
     /**

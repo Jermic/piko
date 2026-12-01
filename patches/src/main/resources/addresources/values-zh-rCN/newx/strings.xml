@@ -260,6 +260,7 @@
     <string name="piko_newx_nav_bar_explore">探索</string>
     <string name="piko_newx_nav_bar_grok">Grok</string>
     <string name="piko_newx_nav_bar_notifications">通知</string>
+    <string name="piko_newx_nav_bar_device_follow_posts">铃铛提醒</string>
     <string name="piko_newx_nav_bar_dm">私信</string>
     <string name="piko_newx_nav_badges_title">隐藏通知角标</string>
     <string name="piko_newx_nav_badges_summary">选择要隐藏通知角标的导航栏项目</string>

@@ -24,6 +24,7 @@ public final class TimelineScrollPositionStore {
     private static final String ITEM_INDEX_SUFFIX = ".item_index";
     private static final String PROFILE_KEY_PREFIX = "profile.";
     private static final String TIMELINE_KEY_PREFIX = "timeline.";
+    private static final String DEVICE_FOLLOW_TIMELINE = "DEVICE_FOLLOW";
     private static final Object SAVE_LOCK = new Object();
     private static volatile SharedPreferences cachedPreferences;
     private static volatile long lastAccountId;
@@ -543,6 +544,16 @@ public final class TimelineScrollPositionStore {
         );
         if (key == null) return null;
         return "account." + accountId + "." + key;
+    }
+
+    public static boolean isBellNotificationsTimeline(@Nullable Enum<?> timeline, @Nullable String identity) {
+        return timeline != null && isBellNotificationsTimeline(timeline.name(), identity);
+    }
+
+    private static boolean isBellNotificationsTimeline(@Nullable String timeline, @Nullable String identity) {
+        // X uses DEVICE_FOLLOW for all three views. The bottom-bar destination opens the All view.
+        return DEVICE_FOLLOW_TIMELINE.equals(timeline) && identity != null
+                && identity.startsWith(DEVICE_FOLLOW_TIMELINE) && identity.endsWith("_All");
     }
 
     private static boolean isHomeTimeline(String timelineName) {

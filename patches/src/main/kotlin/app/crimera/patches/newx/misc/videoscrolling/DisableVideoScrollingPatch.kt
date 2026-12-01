@@ -68,9 +68,11 @@ private val VERTICAL_PAGER_PARAMETERS_17 =
 
 private const val GESTURES_CLASS_PREFIX = "Landroidx/compose/foundation/gestures/"
 
-private object VerticalPager17Fingerprint : Fingerprint(
+private val verticalPagerFingerprints = listOf(VERTICAL_PAGER_PARAMETERS_17,
+    VERTICAL_PAGER_PARAMETERS_17.toMutableList().apply { add(12, PAGER_PARAMETER_PREFIX) },
+).map { parameters -> Fingerprint(
     returnType = "V",
-    parameters = VERTICAL_PAGER_PARAMETERS_17,
+    parameters = parameters,
     filters = listOf(
         // Orientation.Vertical
         fieldAccess(
@@ -83,7 +85,7 @@ private object VerticalPager17Fingerprint : Fingerprint(
         method.parameterTypes[9].startsWith(NESTED_SCROLL_PARAMETER_PREFIX) ||
             method.parameterTypes[9].startsWith(PAGER_PARAMETER_PREFIX)
     },
-)
+) }
 
 private fun patchVerticalPager(
     match: Match,
@@ -131,15 +133,17 @@ private fun patchVerticalPager(
         // Clears `userScrollEnabled` and drops the `UserScrollEnabled` bit (0x100) from the
         // Compose default-parameter mask of the trailing parameters.
         constInt(userScrollEnabledRegister, 0)
-        constInt(read.register, -0x101)
-        add(
-            BuilderInstruction23x(
-                Opcode.AND_INT,
-                defaultMaskRegister,
-                defaultMaskRegister,
-                read.register,
-            ),
-        )
+        if (method.parameterTypes.size == VERTICAL_PAGER_PARAMETERS_17.size) {
+            constInt(read.register, -0x101)
+            add(
+                BuilderInstruction23x(
+                    Opcode.AND_INT,
+                    defaultMaskRegister,
+                    defaultMaskRegister,
+                    read.register,
+                ),
+            )
+        }
     }
 }
 
@@ -164,7 +168,7 @@ val newXDisableVideoScrollingPatch =
             )
 
         execute {
-            val matches = VerticalPager17Fingerprint.scopedMatchAllOrNull().orEmpty()
+            val matches = verticalPagerFingerprints.flatMap { it.scopedMatchAllOrNull().orEmpty() }
             if (matches.size != 1) {
                 throw PatchException(
                     "Expected one NewX VerticalPager implementation, found ${matches.size}: " +

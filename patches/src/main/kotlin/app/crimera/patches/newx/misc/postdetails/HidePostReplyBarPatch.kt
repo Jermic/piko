@@ -55,6 +55,7 @@ internal data class MediaInlineComposerFactoryGate(
 internal fun resolveMediaInlineComposerFactoryGate(
     ownerType: String,
     instructions: List<Instruction>,
+    factoryParameterRegister: Int? = null,
 ): MediaInlineComposerFactoryGate {
     val offsets = IntArray(instructions.size)
     var runningOffset = 0
@@ -95,7 +96,7 @@ internal fun resolveMediaInlineComposerFactoryGate(
                         factoryReg,
                     )
             }
-        if (hasProvenFactoryLoad) {
+        if (hasProvenFactoryLoad || factoryReg == factoryParameterRegister) {
             candidates += MediaInlineComposerFactoryGate(ifEqzIndex = ifIdx, factoryRegister = factoryReg)
         }
     }
@@ -209,7 +210,8 @@ private fun resolvePostDetailSlotActivationCallIndex(
             val method = (call as? ReferenceInstruction)?.reference as? MethodReference ?: continue
             if (method.definingClass != slotNavField.type) continue
             if (method.returnType != "V") continue
-            if (method.parameterTypes.map { it.toString() } != expectedParams) continue
+            val parameters = method.parameterTypes.map(CharSequence::toString)
+            if (parameters != expectedParams && parameters != expectedParams.asReversed()) continue
 
             val receiverReg =
                 when (call) {
@@ -319,8 +321,23 @@ val newXHidePostReplyBarPatch =
             val mediaInit =
                 requireExactlyOne(
                     "NewX Media inline-composer-slot constructor",
-                    slotMatches.filter { it.classDef.type.startsWith("Lcom/x/media/") },
+                    slotMatches.filter { it.classDef.type.startsWith("Lcom/x/media/") }.ifEmpty {
+                        slotMatches.filter { match ->
+                            match.originalMethod.parameterTypes.any { it.startsWith("Lcom/x/media/") } &&
+                                match.originalMethod.parameterTypes.any { it.startsWith(COMPOSER_PACKAGE_PREFIX) }
+                        }
+                    },
                 ) { it.classDef.type }
+            val parameterTypes = mediaInit.originalMethod.parameterTypes.map(CharSequence::toString)
+            val factoryParameter = parameterTypes.indices.singleOrNull { index ->
+                parameterTypes[index].startsWith(COMPOSER_PACKAGE_PREFIX) &&
+                    parameterTypes.getOrNull(index - 1)?.startsWith("Lcom/x/media/") == true
+            }
+            val factoryParameterRegister = factoryParameter?.let { index ->
+                mediaInit.originalMethod.implementation!!.registerCount -
+                    mediaInit.method.numberOfParameterRegisters + 1 +
+                    parameterTypes.take(index).sumOf { if (it == "J" || it == "D") 2 else 1 }
+            }
             val mediaOwner = mutableClassDefBy(mediaInit.classDef.type)
             val (expandedMediaInit, mediaSettingRegister) =
                 mediaOwner.expandWithReservedByteRegister(mediaInit.method)
@@ -328,6 +345,7 @@ val newXHidePostReplyBarPatch =
                 resolveMediaInlineComposerFactoryGate(
                     ownerType = mediaInit.classDef.type,
                     instructions = expandedMediaInit.instructions.toList(),
+                    factoryParameterRegister = factoryParameterRegister,
                 )
             if (gate.factoryRegister !in 0..15) {
                 throw PatchException(

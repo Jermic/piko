@@ -62,6 +62,9 @@ private val HOME_TIMELINE_NAMES = listOf("FOR_YOU", "FOLLOWING", "RANKED_FOLLOWI
 // Pinnable tabs keyed by a per-id identity, matching TimelineScrollPositionStore.isPerIdTimeline.
 // LIST_POSTS is the contract for pinned lists; the others are suppressed where the target has them.
 private const val LIST_TIMELINE_NAME = "LIST_POSTS"
+private const val DEVICE_FOLLOW_TIMELINE_NAME = "DEVICE_FOLLOW"
+private const val IS_BELL_NOTIFICATIONS_TIMELINE_DESCRIPTOR =
+    "$TIMELINE_POSITION_STORE_DESCRIPTOR->isBellNotificationsTimeline($ENUM_DESCRIPTOR$STRING_DESCRIPTOR)Z"
 private val OPTIONAL_PER_ID_TIMELINE_NAMES = listOf("TOPIC", "COMMUNITY_DETAIL_POSTS")
 private const val GET_INTENT_DESCRIPTOR = "Landroid/app/Activity;->getIntent()$INTENT_DESCRIPTOR"
 private const val MARK_POST_DEEP_LINK_DESCRIPTOR =
@@ -140,10 +143,11 @@ private fun requireReplacedHomeBackRefresh() {
                 backRefreshAnalytics.joinToString { it.originalMethod.toString() },
         )
     }
-    val titleTap = requireExactlyOne(
+    // Builds that remove the Back handler and the native title-tap switch still use the URT refresh gate.
+    val titleTap = requireAtMostOne(
         "NewX home title-tap refresh handler",
-        NewXHomeTitleTapRefreshFingerprint.scopedMatchAll().map { it.originalMethod },
-    )
+        NewXHomeTitleTapRefreshFingerprint.scopedMatchAllOrNull().orEmpty().map { it.originalMethod },
+    ) ?: return
     val titleTapCode = titleTap.implementation?.instructions?.toList().orEmpty()
     val tapWindowField = requireExactlyOne(
         "NewX home title-tap refresh window field",
@@ -550,7 +554,25 @@ val disableTimelineRefreshPatch =
                         )
                         ifEq(timelineRegister, settingRegister, Target.Local(URT_SUPPRESS_LABEL))
                     }
-                    goto(Target.Original)
+                    if (DEVICE_FOLLOW_TIMELINE_NAME in timelineEnumFieldNames) {
+                        sget(
+                            settingRegister,
+                            fieldReference("$timelineEnumDescriptor->$DEVICE_FOLLOW_TIMELINE_NAME:$timelineEnumDescriptor"),
+                        )
+                        ifNe(timelineRegister, settingRegister, Target.Original)
+                        invokeVirtual(methodReference(repositoryTimelineIdentityGetterReference), method.p0Register)
+                        moveResult(settingRegister, timelineIdentityDescriptor)
+                        iget(settingRegister, settingRegister, timelineIdentityField)
+                        invokeStatic(
+                            methodReference(IS_BELL_NOTIFICATIONS_TIMELINE_DESCRIPTOR),
+                            timelineRegister,
+                            settingRegister,
+                        )
+                        moveResult(settingRegister, "Z")
+                        ifEqz(settingRegister, Target.Original)
+                    } else {
+                        goto(Target.Original)
+                    }
                     label(URT_SUPPRESS_LABEL)
                     invokeStatic(methodReference(CONSUME_POST_DEEP_LINK_DESCRIPTOR))
                     moveResult(settingRegister, "Z")

@@ -50,6 +50,7 @@ import app.crimera.patches.common.requireAtMostOne
 import app.crimera.patches.common.requireExactlyOne
 import app.crimera.patches.common.valueReachesRegister
 import app.crimera.patches.common.scopedMatchAll
+import app.crimera.patches.common.scopedMatchAllOrNull
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.fieldAccess
@@ -557,20 +558,18 @@ private fun resolveItemDrawerTabNavigation(
     model: DrawerItemModel,
 ): DrawerTabNavigation {
     val itemType = model.itemRenderer.parameterTypes[model.itemParameterIndex].toString()
-    val communitiesTitle = resourceId(ResourceType.STRING, "drawer_communities_title").toInt()
-    val communitiesItem = requireExactlyOne(
-        "NewX drawer Communities item", model.branchesWithTitle(communitiesTitle),
-    ).itemType
-    val match = requireExactlyOne(
-        "NewX item drawer Communities navigation",
+    val anchors = listOf("drawer_communities_title" to "COMMUNITIES", "spaces_tab_name" to "SPACES")
+    val candidates = anchors.firstNotNullOfOrNull { (resource, tab) ->
+        val title = resourceId(ResourceType.STRING, resource).toInt()
+        val item = requireExactlyOne("NewX drawer $tab item", model.branchesWithTitle(title)).itemType
         Fingerprint(
             definingClass = "Lcom/x/main/landing/",
             parameters = listOf(itemType),
             returnType = "V",
             isStatic = false,
             filters = listOf(
-                fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = communitiesItem, type = communitiesItem),
-                fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = tabData.navigationType, name = "COMMUNITIES"),
+                fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = item, type = item),
+                fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = tabData.navigationType, name = tab),
                 methodCall(
                     definingClass = FUNCTION1_DESCRIPTOR,
                     name = "invoke",
@@ -579,8 +578,9 @@ private fun resolveItemDrawerTabNavigation(
                     opcodes = INVOKE_INTERFACE_OPCODES,
                 ),
             ),
-        ).scopedMatchAll(),
-    )
+        ).scopedMatchAllOrNull()?.takeIf { it.isNotEmpty() }
+    }.orEmpty()
+    val match = requireExactlyOne("NewX item drawer tab navigation", candidates)
     val method = match.originalMethod
     val code = method.instructions.toList()
     val enumRead = match.instructionMatches[1].index

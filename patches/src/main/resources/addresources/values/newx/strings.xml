@@ -271,6 +271,7 @@
     <string name="piko_newx_nav_bar_explore">Explore</string>
     <string name="piko_newx_nav_bar_grok">Grok</string>
     <string name="piko_newx_nav_bar_notifications">Notifications</string>
+    <string name="piko_newx_nav_bar_device_follow_posts">Bell notifications</string>
     <string name="piko_newx_nav_bar_dm">Messages</string>
 
     <string name="piko_newx_nav_badges_title">Hide badges</string>

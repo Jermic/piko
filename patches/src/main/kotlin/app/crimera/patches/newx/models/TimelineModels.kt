@@ -337,8 +337,21 @@ private fun patchTimelineModelBridges(models: ResolvedNewXTimelineModels) {
     val immutableListConverterCandidates = immutableListMatches.mapNotNull { match ->
         val method = match.originalMethod
         val instructions = method.implementation?.instructions?.toList() ?: return@mapNotNull null
-        if (!isJavaListType(method.returnType) ||
-            instructions.count { instruction ->
+        if (!isJavaListType(method.returnType)) return@mapNotNull null
+        val delegatedConverter = instructions.mapNotNull { instruction ->
+            instruction.getReference<MethodReference>()?.takeIf {
+                instruction.opcode == Opcode.INVOKE_STATIC &&
+                    it.definingClass.startsWith("Lkotlinx/collections/immutable/") &&
+                    it.parameterTypes.map(CharSequence::toString) == listOf(ITERABLE_DESCRIPTOR) &&
+                    it.returnType == method.returnType
+            }
+        }
+        if (delegatedConverter.size == 1 && instructions.any { instruction ->
+                instruction.opcode == Opcode.SGET_OBJECT &&
+                    instruction.getReference<FieldReference>()?.type?.let(::isJavaListType) == true
+            }
+        ) return@mapNotNull method
+        if (instructions.count { instruction ->
                 instruction.opcode == Opcode.INSTANCE_OF &&
                     instruction.getReference<TypeReference>()?.type == method.returnType
             } != 1

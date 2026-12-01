@@ -4,6 +4,7 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 
 private const val COMPOSER_DESCRIPTOR = "Landroidx/compose/runtime/Composer;"
 
@@ -59,3 +60,20 @@ internal object NewXDynamicColorPaletteProviderFingerprint : Fingerprint(
         opcode(Opcode.CHECK_CAST),
     ),
 )
+
+// NewX builds without the Dim enum have two cache branches separated by conditional code.
+internal val twoModePaletteProviderFingerprints =
+    listOf("Lcom/x/compose/theme/", "Lcom/x/compose/core/").associateWith { scope ->
+        Fingerprint(
+            definingClass = scope,
+            returnType = scope,
+            parameters = listOf("Lcom/x/android/theme/api/", COMPOSER_DESCRIPTOR),
+            filters = listOf(methodCall(smali = "Ljava/lang/Enum;->ordinal()I")),
+            custom = { method, _ ->
+                method.implementation?.instructions?.count {
+                    it.opcode == Opcode.CHECK_CAST &&
+                        (it as? ReferenceInstruction)?.reference?.toString()?.startsWith(scope) == true
+                } == 2
+            },
+        )
+    }
