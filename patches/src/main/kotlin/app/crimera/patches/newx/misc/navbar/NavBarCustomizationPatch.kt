@@ -300,7 +300,7 @@ private fun NavBarItemContentTarget.injectReplacementOverride(tabDataConstructor
 private fun resolveItemNavBarDestination(
     spec: NavBarDestinationSpec,
     model: DrawerItemModel,
-): ResolvedNavBarDestination? {
+): ResolvedNavBarDestination {
     val primaryTitleResourceId =
         if (hasResourceId(ResourceType.STRING, spec.titleResourceName)) {
             resourceId(ResourceType.STRING, spec.titleResourceName)
@@ -321,10 +321,6 @@ private fun resolveItemNavBarDestination(
     val branches = titleResourceIds.flatMap(model::branchesWithTitle).distinctBy { it.itemType }
     if (branches.isEmpty()) {
         val nested = titleResourceIds.flatMap(model::branchesWithNestedTitle).distinctBy { it.itemType }
-        // Builds with a native History row no longer expose a separate Bookmarks drawer action.
-        if (spec.id == "BOOKMARKS" && nested.isEmpty() && hasResourceId(ResourceType.STRING, "drawer_history_title") &&
-            model.branchesWithTitle(resourceId(ResourceType.STRING, "drawer_history_title").toInt()).size == 1
-        ) return null
         throw PatchException(
             "NewX drawer item for ${spec.titleResourceName} is not dispatched by its own class" +
                 (if (nested.isEmpty()) "" else "; it is nested in ${nested.joinToString { it.itemType }}") +

@@ -16,24 +16,6 @@ internal object Constants {
                 AppTarget(version = "12.49.0-prod.01", minSdk = 29),
                 AppTarget(version = "12.50.0-prod.01", minSdk = 29),
                 AppTarget(
-                    version = "12.49.0-alpha.01",
-                    versionCode = 312490201,
-                    isExperimental = true,
-                    minSdk = 32,
-                ),
-                AppTarget(
-                    version = "12.50.0-alpha.02",
-                    versionCode = 312500202,
-                    isExperimental = true,
-                    minSdk = 32,
-                ),
-                AppTarget(
-                    version = "12.51.0-alpha.01",
-                    versionCode = 312510201,
-                    isExperimental = true,
-                    minSdk = 32,
-                ),
-                AppTarget(
                     version = "12.52.0-alpha.04",
                     versionCode = 312520204,
                     isExperimental = true,
