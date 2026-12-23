@@ -1524,7 +1524,9 @@ private fun isTabSlotColors(method: Method, horizon: String): Boolean {
     if (ownerReads.map { it.value.getReference<FieldReference>() }.distinct().size != 2) return false
     return method.implementation?.instructions?.toList().orEmpty().any { instruction ->
         instruction.getReference<MethodReference>()?.let { reference ->
-            reference.definingClass.startsWith(TAB_RENDERER_SCOPE) &&
+            (reference.definingClass.startsWith(TAB_RENDERER_SCOPE) ||
+                (reference.definingClass.startsWith("Lcom/x/ui/common/post/") &&
+                    reference.parameterTypes.any { it.startsWith(TAB_RENDERER_SCOPE) })) &&
                 "Ljava/lang/String;" in reference.parameterTypes &&
                 "J" in reference.parameterTypes
         } == true
@@ -1559,8 +1561,20 @@ private object NewXTabIndicatorRendererFingerprint : Fingerprint(
 )
 
 private fun patchTabTints(horizon: String) {
-    val slots = tabSlotColorsFingerprint(horizon).scopedMatchAllOrNull().orEmpty()
-    val indicatorMatches = NewXTabIndicatorRendererFingerprint.scopedMatchAllOrNull().orEmpty()
+    val slots = tabSlotColorsFingerprint(horizon).scopedMatchAllOrNull().orEmpty().ifEmpty {
+        Fingerprint(
+            definingClass = "Lcom/x/ui/common/post/",
+            custom = { method, _ ->
+                method.parameterTypes.any { it.startsWith(TAB_RENDERER_SCOPE) } && isTabSlotColors(method, horizon)
+            },
+        ).scopedMatchAll()
+    }
+    val indicatorMatches = NewXTabIndicatorRendererFingerprint.scopedMatchAllOrNull().orEmpty().ifEmpty {
+        Fingerprint(
+            definingClass = "Lcom/x/ui/common/ports/user/",
+            custom = { method, _ -> isTabIndicatorRenderer(method) },
+        ).scopedMatchAll()
+    }
     val slotMatch = requireAtMostOne("NewX tab slot renderer", slots)
     val indicatorMatch = requireAtMostOne("NewX tab indicator renderer", indicatorMatches)
     if (slotMatch == null || indicatorMatch == null) {

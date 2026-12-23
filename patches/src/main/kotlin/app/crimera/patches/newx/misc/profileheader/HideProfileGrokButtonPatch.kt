@@ -22,6 +22,7 @@ import app.morphe.patcher.string
 
 private const val STRING_DESCRIPTOR = "Ljava/lang/String;"
 private const val PROFILE_MENU_ITEMS_PREFIX = "ProfileMenuItems(askGrokItem="
+private const val ASK_GROK_ITEM_LABEL = ", askGrokItem="
 
 private val profileMenuItemsToStringFingerprint =
     Fingerprint(
@@ -52,13 +53,24 @@ val newXHideProfileGrokButtonPatch =
             )
 
         execute {
+            val originalMatches = profileMenuItemsToStringFingerprint.scopedMatchAllOrNull().orEmpty()
             val menuItemsMatch =
                 requireExactlyOne(
                     "NewX ProfileMenuItems.toString",
-                    profileMenuItemsToStringFingerprint.scopedMatchAllOrNull().orEmpty(),
+                    originalMatches.ifEmpty {
+                        Fingerprint(
+                            definingClass = "Lcom/x/profile/header/",
+                            name = "toString",
+                            returnType = STRING_DESCRIPTOR,
+                            parameters = emptyList(),
+                            filters = listOf(string("ProfileMenuItems(grokBotOfferItem="), string(ASK_GROK_ITEM_LABEL)),
+                        ).scopedMatchAllOrNull().orEmpty()
+                    },
                 ) { it.originalClassDef.type }
             val askGrokItemField =
-                menuItemsMatch.originalMethod.fieldForOutlinedToStringLabel(PROFILE_MENU_ITEMS_PREFIX)
+                menuItemsMatch.originalMethod.fieldForOutlinedToStringLabel(
+                    if (originalMatches.isEmpty()) ASK_GROK_ITEM_LABEL else PROFILE_MENU_ITEMS_PREFIX,
+                )
             mutableClassDefBy(menuItemsMatch.originalClassDef.type).clearFieldsInConstructorWhenEnabled(
                 settingId = hideProfileGrokButton.id,
                 fields = listOf(askGrokItemField),

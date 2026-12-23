@@ -97,7 +97,7 @@ internal fun pikoSettingsIconGetter(iconType: String): MethodReference {
  * The app builds every icon field in `<clinit>` with the drawable-id constructor (see
  * `resolveIconDrawableMap`), so the same constructor wraps the Piko drawable.
  */
-private fun resolveDrawableIconConstructor(iconType: String): MethodReference {
+internal fun resolveDrawableIconConstructor(iconType: String): MethodReference {
     val iconClass =
         classDefByOrNull(iconType)
             ?: throw PatchException("NewX icon type was not found: $iconType")

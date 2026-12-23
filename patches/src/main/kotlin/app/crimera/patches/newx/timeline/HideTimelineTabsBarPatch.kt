@@ -11,6 +11,7 @@ import app.crimera.patches.settings.toggle
 import app.crimera.patches.newx.utils.Constants.COMPATIBILITY_NEW_X
 import app.crimera.patches.common.requireExactlyOne
 import app.crimera.patches.common.scopedMatchAll
+import app.crimera.patches.common.scopedMatchAllOrNull
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.Match
 import app.morphe.patcher.literal
@@ -113,7 +114,13 @@ val newXHideTimelineTabsBarPatch =
             }
 
         execute {
-            val matches = NewXTimelineTabsBarFingerprint.scopedMatchAll()
+            val matches = NewXTimelineTabsBarFingerprint.scopedMatchAllOrNull().orEmpty().ifEmpty {
+                Fingerprint(
+                    definingClass = "Lcom/x/urt/scribing/",
+                    returnType = "V",
+                    custom = { method, _ -> method.isTimelineTabsRenderer() },
+                ).scopedMatchAll()
+            }
             matches.requireTimelineTabsRenderers()
             matches.forEach { match ->
                 hideTimelineTabsBar.returnVoidIfEnabled(match.method, 0)
@@ -122,7 +129,14 @@ val newXHideTimelineTabsBarPatch =
             val addTabButton =
                 requireExactlyOne(
                     label = "NewX timeline add-tab button",
-                    candidates = NewXTimelineAddTabButtonFingerprint.scopedMatchAll(),
+                    candidates = NewXTimelineAddTabButtonFingerprint.scopedMatchAllOrNull().orEmpty().ifEmpty {
+                        Fingerprint(
+                            definingClass = "Lcom/x/urt/scribing/",
+                            returnType = "V",
+                            filters = listOf(literal({ resourceId(ResourceType.STRING, ADD_TAB_STRING_RESOURCE_NAME) })),
+                            custom = { method, _ -> method.isTimelineAddTabButton() },
+                        ).scopedMatchAll()
+                    },
                 )
             hideTimelineAddTab.returnVoidIfEnabled(addTabButton.method, 0)
         }
@@ -186,7 +200,9 @@ private fun Instruction.timelineTabsComposeCall(): MethodReference? {
     if (opcode != Opcode.INVOKE_STATIC && opcode != Opcode.INVOKE_STATIC_RANGE) return null
 
     val reference = getReference<MethodReference>() ?: return null
-    if (!reference.definingClass.startsWith(COMMON_TABS_SCOPE)) return null
+    if (!reference.definingClass.startsWith(COMMON_TABS_SCOPE) &&
+        !reference.definingClass.startsWith("Lcom/x/ui/common/ports/user/")
+    ) return null
     if (reference.returnType != "V") return null
 
     val parameters = reference.parameterTypes.map(CharSequence::toString)

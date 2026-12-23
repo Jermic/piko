@@ -94,28 +94,27 @@ internal fun resolveTabIndicatorTintSite(
 ): TabIndicatorTintSite {
     val use = requireExactlyOne(
         "NewX tab indicator callback field use",
-        slotMethod.callbackFieldUses(),
+        slotMethod.callbackFieldUses().ifEmpty { slotMethod.callbackFieldUses(allowLazy = true) },
     ) { candidate -> "call ${candidate.callIndex} field ${candidate.field}" }
     val registry = mutableClassDefByOrNull(use.field.definingClass)
         ?: throw PatchException("NewX tab indicator callback owner is missing: ${use.field}")
-    // A mutable callback cache could be replaced outside <clinit>, so the SGET would not prove the
-    // constructed callback. Only a static final field pins the initializer's value.
     val callbackField = requireExactlyOne(
         "NewX tab indicator callback field definition",
         registry.fields.filter { field ->
             field.name == use.field.name && field.type == use.field.type
         },
     )
-    if (
-        !AccessFlags.STATIC.isSet(callbackField.accessFlags) ||
-            !AccessFlags.FINAL.isSet(callbackField.accessFlags)
-    ) {
-        throw PatchException("NewX tab indicator callback field is not static final: $callbackField")
+    if (!AccessFlags.STATIC.isSet(callbackField.accessFlags)) {
+        throw PatchException("NewX tab indicator callback field is not static: $callbackField")
     }
-    val initializer = requireExactlyOne(
-        "NewX tab indicator callback initializer method",
-        registry.methods.filter { method -> method.name == STATIC_INITIALIZER_NAME },
-    )
+    val initializer = if (AccessFlags.FINAL.isSet(callbackField.accessFlags)) {
+        requireExactlyOne(
+            "NewX tab indicator callback initializer method",
+            registry.methods.filter { method -> method.name == STATIC_INITIALIZER_NAME },
+        )
+    } else {
+        slotMethod
+    }
     val store = requireExactlyOne(
         "NewX tab indicator callback initializer",
         initializer.fieldStores(use.field),
@@ -250,7 +249,7 @@ private fun MethodReference.isAnimationCallbackCall(): Boolean {
 }
 
 /** Static framework animation calls whose Function3 argument is proven to come from an SGET_OBJECT. */
-private fun Method.callbackFieldUses(): List<CallbackFieldUse> {
+private fun Method.callbackFieldUses(allowLazy: Boolean = false): List<CallbackFieldUse> {
     val code = instructionList()
     val uses = mutableListOf<CallbackFieldUse>()
     code.forEachIndexed { callIndex, call ->
@@ -268,12 +267,47 @@ private fun Method.callbackFieldUses(): List<CallbackFieldUse> {
             if (source.opcode != Opcode.SGET_OBJECT) return@forEachIndexed
             val field = source.getReference<FieldReference>() ?: return@forEachIndexed
             val sourceRegister = source.destinationRegisterOrNull() ?: return@forEachIndexed
-            if (provesValueFromInstruction(sourceIndex, sourceRegister, callIndex, callbackRegister)) {
+            if (provesValueFromInstruction(sourceIndex, sourceRegister, callIndex, callbackRegister) ||
+                (allowLazy && lazyCallbackFieldReachesCall(sourceIndex, sourceRegister, field, callIndex, callbackRegister))
+            ) {
                 uses += CallbackFieldUse(callIndex, field)
             }
         }
     }
     return uses
+}
+
+/** A lazy Compose callback cache has a cache-hit move and a cache-miss store/move
+ * that join before the animation receives the callback argument. */
+private fun Method.lazyCallbackFieldReachesCall(
+    readIndex: Int,
+    sourceRegister: Int,
+    field: FieldReference,
+    callIndex: Int,
+    callbackRegister: Int,
+): Boolean {
+    val code = instructionList()
+    val check = code.getOrNull(readIndex + 1)
+    if (check?.opcode != Opcode.IF_NEZ || check.registersUsed != listOf(sourceRegister)) return false
+    val store = fieldStores(field).singleOrNull() ?: return false
+    if (store.index !in (readIndex + 2) until callIndex) return false
+    val edges = normalControlFlowSuccessors() ?: return false
+    val cachedEntry = edges[readIndex + 1].singleOrNull { it != readIndex + 2 } ?: return false
+    fun moves(index: Int, from: Int): Boolean {
+        val instruction = code.getOrNull(index) as? TwoRegisterInstruction ?: return false
+        return instruction.opcode == Opcode.MOVE_OBJECT &&
+            instruction.registerA == callbackRegister && instruction.registerB == from
+    }
+    val storedMove = store.index + 1
+    val jump = store.index + 2
+    if (!moves(storedMove, store.register) || code[jump].opcode != Opcode.GOTO) return false
+    val cachedMove = (cachedEntry until callIndex).firstOrNull { moves(it, sourceRegister) } ?: return false
+    val join = edges[jump].singleOrNull() ?: return false
+    if (cachedEntry <= jump || join != cachedMove + 1 || join > callIndex) return false
+    return (join until callIndex).none { index ->
+        val insn = code[index]
+        insn.opcode.setsRegister() && insn.destinationRegisterOrNull() == callbackRegister
+    }
 }
 
 private fun Method.fieldStores(field: FieldReference): List<FieldStore> =

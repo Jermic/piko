@@ -161,7 +161,14 @@ val customizeNewXNavBarPatch =
 
             val tabDataConstructor = resolveTabDataValueConstructor(tabData.tabDataValueType)
 
-            resolveTabChangeMethods(tabData).forEach { it.injectReplacementGuard() }
+            val tabChanges = resolveTabChangeMethods(tabData)
+            tabChanges.forEach { it.injectReplacementGuard() }
+            val notificationIcon = contentTarget.tabIconFields.getValue("NOTIFICATIONS")
+            installDeviceFollowPostsDestination(
+                tabChanges,
+                notificationIcon,
+                iconDrawables.getValue(notificationIcon.toString()),
+            )
             contentTarget.injectReplacementOverride(tabDataConstructor)
         }
     }

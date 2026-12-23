@@ -255,6 +255,7 @@
     <string name="piko_newx_nav_bar_explore">探索</string>
     <string name="piko_newx_nav_bar_grok">Grok</string>
     <string name="piko_newx_nav_bar_notifications">通知</string>
+    <string name="piko_newx_nav_bar_device_follow_posts">铃铛提醒</string>
     <string name="piko_newx_nav_bar_dm">私信</string>
     <string name="piko_newx_nav_badges_title">隐藏通知角标</string>
     <string name="piko_newx_nav_badges_summary">选择要隐藏通知角标的导航栏项目</string>
@@ -473,6 +474,8 @@
     <string name="piko_newx_custom_sharing_domain_invalid">自定义分享域名格式无效</string>
     <string name="piko_newx_permanent_share_links_title">使用永久链接</string>
     <string name="piko_newx_permanent_share_links_summary">分享链接使用帖子和账号 ID 代替用户名。此选项默认关闭。</string>
+    <string name="piko_newx_direct_system_share_title">直接打开系统分享</string>
+    <string name="piko_newx_direct_system_share_summary">点击帖子的分享按钮时，直接打开 Android 系统分享面板。</string>
     <string name="piko_newx_remove_share_tracking_query_title">移除分享链接的跟踪参数</string>
     <string name="piko_newx_remove_share_tracking_query_summary">移除 X 分享链接中的跟踪参数 a= 和 s=，保留其他查询参数</string>
     <string name="piko_newx_canonical_urls_title">使用完整链接</string>

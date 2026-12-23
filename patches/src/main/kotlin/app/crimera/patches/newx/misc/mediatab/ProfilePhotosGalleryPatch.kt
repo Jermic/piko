@@ -820,7 +820,9 @@ private fun resolveNativePhotoViewerTarget(
                         val reference = instruction.getReference<MethodReference>() ?: return@forEach
                         if (
                             reference.returnType == "V" &&
-                            reference.parameterTypes.size == 7 &&
+                            (reference.parameterTypes.size == 7 ||
+                                (reference.parameterTypes.size == 8 &&
+                                    reference.parameterTypes.any { it.toString() == "Lkotlin/Lazy;" })) &&
                             reference.definingClass.startsWith(URT_POST_SCOPE) &&
                             reference.parameterTypes[1].toString().startsWith(MODELS_SCOPE)
                         ) {
@@ -1199,7 +1201,7 @@ private fun resolveItemClickViewerTargets(
     }
     val itemEvent = requireExactlyOne(
         "NewX gallery item-click event",
-        itemEvents,
+        itemEvents.filter { it.eventType.startsWith("Lcom/x/urt/") && !it.eventType.removePrefix("Lcom/x/urt/").contains('/') },
     )
 
     // Media delegates: concrete item models carrying the u5 media contract, either

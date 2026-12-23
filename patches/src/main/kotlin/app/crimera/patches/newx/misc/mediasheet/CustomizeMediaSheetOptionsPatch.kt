@@ -258,9 +258,14 @@ private fun filterMediaSheetOptions(
                 instructions.withIndex().any { (callIndex, call) ->
                     if (callIndex <= index + 1 || call.opcode !in STATIC_INVOKE_OPCODES) return@any false
                     val renderer = call.getReference<MethodReference>() ?: return@any false
-                    val listRegister = call.registersUsed.firstOrNull() ?: return@any false
+                    val listParameter = renderer.parameterTypes.indices.singleOrNull {
+                        renderer.parameterTypes[it] == reference.returnType
+                    } ?: return@any false
+                    val listSlot = renderer.parameterTypes.take(listParameter).sumOf {
+                        if (it.toString() in listOf("J", "D")) 2 else 1
+                    }
+                    val listRegister = call.registersUsed.getOrNull(listSlot) ?: return@any false
                     renderer.definingClass.startsWith(ACTION_SHEET_SCOPE) &&
-                        renderer.parameterTypes.firstOrNull() == reference.returnType &&
                         method.provesValueFromInstruction(index + 1, result.registerA, callIndex, listRegister)
                 }
             }

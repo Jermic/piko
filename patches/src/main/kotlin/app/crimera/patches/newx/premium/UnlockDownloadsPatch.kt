@@ -160,6 +160,18 @@ private class DownloadFlow(
         return instructions[source].getReference<FieldReference>()?.let { source to it }
     }
 
+    fun policyFieldOrigin(index: Int, register: Int): Pair<Int, FieldReference>? {
+        fieldOrigin(index, register)?.let { return it }
+        val source = origin(index, register)?.takeIf { it > 0 } ?: return null
+        if (instructions[source].opcode != Opcode.MOVE_RESULT_OBJECT) return null
+        val read = instructions[source - 1]
+        val getter = read.getReference<MethodReference>() ?: return null
+        if (read.opcode != Opcode.INVOKE_INTERFACE ||
+            getter.toString() != "Lkotlin/Lazy;->getValue()Ljava/lang/Object;"
+        ) return null
+        return fieldOrigin(source - 1, read.registersUsed.single())
+    }
+
     fun readsReceiver(index: Int): Boolean =
         origin(index, (instructions[index] as TwoRegisterInstruction).registerB) == -receiver - 1
 
@@ -256,7 +268,7 @@ private fun Method.hasTimelineOfflinePolicy(
         if (instruction.opcode !in setOf(Opcode.INVOKE_VIRTUAL, Opcode.INVOKE_VIRTUAL_RANGE) || reference.returnType != "Ljava/lang/Enum;" ||
             reference.parameterTypes.map(CharSequence::toString) != listOf("Ljava/lang/String;", "Lkotlin/coroutines/jvm/internal/ContinuationImpl;")
         ) return@filter false
-        val field = flow.fieldOrigin(index, instruction.registersUsed[0]) ?: return@filter false
+        val field = flow.policyFieldOrigin(index, instruction.registersUsed[0]) ?: return@filter false
         field.second.definingClass == hostType && flow.readsReceiver(field.first) &&
             reference.resolveCurrentMethod("NewX download callee $reference").delegatesToOfflinePolicy(offlinePremium)
     }
@@ -464,7 +476,7 @@ private fun proveDownstreamOfflinePremium(
             if (instruction.opcode !in setOf(Opcode.INVOKE_VIRTUAL, Opcode.INVOKE_VIRTUAL_RANGE) || reference.returnType != "Ljava/lang/Enum;" ||
                 reference.parameterTypes.map(CharSequence::toString) != listOf("Ljava/lang/String;", "Lkotlin/coroutines/jvm/internal/ContinuationImpl;")
             ) return@filter false
-            val policyField = helperFlow.fieldOrigin(index, instruction.registersUsed[0]) ?: return@filter false
+            val policyField = helperFlow.policyFieldOrigin(index, instruction.registersUsed[0]) ?: return@filter false
             if (policyField.second.definingClass != hostType) return@filter false
             val handlerOrigin = helperFlow.fieldOrigin(policyField.first, (helperFlow.instructions[policyField.first] as TwoRegisterInstruction).registerB)
                 ?: return@filter false

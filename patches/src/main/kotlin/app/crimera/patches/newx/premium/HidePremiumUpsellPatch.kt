@@ -61,7 +61,8 @@ private object NewXHomeTabbedScaffoldClassFingerprint : Fingerprint(
  * parameter is the discriminator, and nulling that parameter is the mutation contract: the
  * header's only branch on it renders the upsell chip.
  */
-private object NewXHomeNavUpsellComposableFingerprint : Fingerprint(
+private fun homeNavUpsellComposableFingerprint(definingClass: String? = null) = Fingerprint(
+    definingClass = definingClass,
     returnType = "V",
     custom = { method, _ ->
         val parameters = method.parameterDescriptors()
@@ -100,16 +101,14 @@ val hidePremiumUpsellPatch =
 
         execute {
             // Multiple scaffold methods share the marker, but only one class owns the header.
-            val scaffold =
-                requireExactlyOne(
-                    label = "NewX home tabbed scaffold class",
-                    candidates = NewXHomeTabbedScaffoldClassFingerprint.matchAllClasses(),
-                )
-            val composeMatch =
-                requireExactlyOne(
-                    label = "NewX home-nav upsell composable",
-                    candidates = NewXHomeNavUpsellComposableFingerprint.matchAll(scaffold),
-                )
+            val scaffolds = NewXHomeTabbedScaffoldClassFingerprint.matchAllClassesOrNull().orEmpty()
+            val candidates = if (scaffolds.isNotEmpty()) {
+                val scaffold = requireExactlyOne("NewX home tabbed scaffold class", scaffolds)
+                homeNavUpsellComposableFingerprint().matchAll(scaffold)
+            } else {
+                homeNavUpsellComposableFingerprint("Lcom/x/urt/scribing/").matchAll()
+            }
+            val composeMatch = requireExactlyOne("NewX home-nav upsell composable", candidates)
             composeMatch.method.apply {
                 // The fingerprint guarantees this register holds the nullable home-nav state.
                 val stateIndex =

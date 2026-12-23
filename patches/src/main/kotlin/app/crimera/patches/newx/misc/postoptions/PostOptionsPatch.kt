@@ -402,8 +402,15 @@ private fun injectLabelsAndIcons(contributions: List<PostOptionContribution>) {
                         ?: throw PatchException(
                             "NewX post-options action v${lookup.actionRegister} has no single proven source at the feedback lookup",
                         )
+                    val method = renderer.method
                     lookup.actionRegister.takeIf {
-                        renderer.method.originProvesRegister(actionOrigin, lookup.actionRegister, index, lookup.actionRegister)
+                        method.originProvesRegister(actionOrigin, lookup.actionRegister, index, lookup.actionRegister)
+                    } ?: method.parameterTypes.indices.map { parameter ->
+                        method.p0Register + (if (AccessFlags.STATIC.isSet(method.accessFlags)) 0 else 1) +
+                            method.parameterTypes.take(parameter).sumOf { type -> if (type == "J" || type == "D") 2 else 1 }
+                    }.singleOrNull { register ->
+                        method.provesParameterValue(lookup.callIndex, lookup.actionRegister, register) &&
+                            method.provesParameterValue(index, register, register)
                     }
                 }
             },
